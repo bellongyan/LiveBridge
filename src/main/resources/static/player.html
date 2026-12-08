@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>LiveBridge 播放测试</title>
+    <!-- flv.js 通过 CDN 加载；离线环境可下载到本地后改成相对路径 -->
+    <script src="https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js"></script>
+    <style>
+        :root {
+            --bg: #f6f7f9;
+            --panel: #ffffff;
+            --border: #e3e6ea;
+            --text: #1b1f24;
+            --muted: #6b7280;
+            --accent: #2563eb;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            padding: 28px 20px 48px;
+            background: var(--bg);
+            color: var(--text);
+            font: 14px/1.6 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        }
+
+        .wrap { max-width: 960px; margin: 0 auto; }
+
+        h1 { font-size: 20px; margin: 0 0 4px; }
+        .sub { color: var(--muted); margin-bottom: 20px; font-size: 13px; }
+
+        .panel {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 16px;
+            margin-bottom: 16px;
+        }
+
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+
+        input {
+            flex: 1 1 260px;
+            padding: 9px 12px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            font-size: 14px;
+            outline: none;
+        }
+
+        input:focus { border-color: var(--accent); }
+
+        button {
+            padding: 9px 16px;
+            border: 1px solid var(--border);
+            background: #fff;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+        button:hover { filter: brightness(0.97); }
+
+        video {
+            width: 100%;
+            background: #000;
+            border-radius: 10px;
+            aspect-ratio: 16 / 9;
+        }
+
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .stat {
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 8px 12px;
+            background: #fbfcfd;
+        }
+
+        .stat b { display: block; font-size: 16px; font-weight: 600; }
+        .stat span { color: var(--muted); font-size: 12px; }
+
+        .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+        .err { color: #dc2626; }
+        code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+        th { color: var(--muted); font-weight: 500; }
+    </style>
+</head>
+<body>
+<div class="wrap">
+    <h1>LiveBridge 播放测试</h1>
+    <div class="sub">先创建直播间并推流，然后在这里输入 stream_key 播放。默认走 HTTP-FLV（低延迟），可直接切换到 HLS 对比延迟。
+        <a href="/cast.html" style="color:#2563eb;text-decoration:none;">投屏到电视 →</a>
+        <a href="/console.html" style="color:#2563eb;text-decoration:none;">直播间管理 →</a></div>
+
+    <div class="panel">
+        <div class="row">
+            <input id="key" placeholder="stream_key，例如 testkey01" autocomplete="off"/>
+            <button class="primary" id="playFlv">播放 HTTP-FLV</button>
+            <button id="playHls">播放 HLS</button>
+            <button id="stop">停止</button>
+            <button id="refresh">刷新房间</button>
+        </div>
+        <div class="hint" id="hint">提示：也可以直接用 <code>?key=xxx</code> 打开本页。</div>
+    </div>
+
+    <div class="panel">
+        <video id="video" controls muted playsinline></video>
+        <div class="stats">
+            <div class="stat"><b id="stMode">-</b><span>播放模式</span></div>
+            <div class="stat"><b id="stRes">-</b><span>分辨率</span></div>
+            <div class="stat"><b id="stFps">-</b><span>帧率</span></div>
+            <div class="stat"><b id="stBuf">-</b><span>缓冲时长(s)</span></div>
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="row" style="justify-content: space-between;">
+            <strong>房间列表</strong>
+            <span class="hint" style="margin:0">点击一行即填入 stream_key</span>
+        </div>
+        <table>
+            <thead>
+            <tr><th>房间</th><th>stream_key</th><th>状态</th><th>观众</th></tr>
+            </thead>
+            <tbody id="rooms">
+            <tr><td colspan="4" class="hint">加载中…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const video = document.getElementById('video');
+    const keyInput = document.getElementById('key');
+    const hint = document.getElementById('hint');
+    let flvPlayer = null;
+    let statsTimer = null;
+
+    const params = new URLSearchParams(location.search);
+    if (params.get('key')) {
+        keyInput.value = params.get('key');
+    }
+
+    function setHint(text, isError) {
+        hint.textContent = text;
+        hint.className = isError ? 'hint err' : 'hint';
+    }
+
+    function stop() {
+        if (flvPlayer) {
+            try { flvPlayer.pause(); flvPlayer.unload(); flvPlayer.detachMediaElement(); flvPlayer.destroy(); } catch (e) { }
+            flvPlayer = null;
+        }
+        if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+        video.removeAttribute('src');
+        video.load();
+        document.getElementById('stMode').textContent = '-';
+        document.getElementById('stRes').textContent = '-';
+        document.getElementById('stFps').textContent = '-';
+        document.getElementById('stBuf').textContent = '-';
+    }
+
+    function playFlv() {
+        const key = keyInput.value.trim();
+        if (!key) { setHint('请先填写 stream_key', true); return; }
+        if (typeof flvjs === 'undefined') {
+            setHint('flv.js 未加载成功（可能无外网）。请下载 flv.min.js 放到本地后修改页面引用。', true);
+            return;
+        }
+        stop();
+        const url = `${location.origin}/live/${key}.flv`;
+        if (!flvjs.isSupported()) { setHint('当前浏览器不支持 flv.js（需要 MSE）', true); return; }
+
+        flvPlayer = flvjs.createPlayer({ type: 'flv', url, isLive: true, hasAudio: true, hasVideo: true },
+            { enableStashBuffer: false, stashInitialSize: 128, autoCleanupSourceBuffer: true, lazyLoad: false });
+        flvPlayer.attachMediaElement(video);
+        flvPlayer.load();
+        flvPlayer.play().catch(err => setHint('播放被浏览器拦截，请手动点一下视频区域：' + err.message, true));
+        setHint('正在播放 ' + url);
+        document.getElementById('stMode').textContent = 'HTTP-FLV';
+
+        statsTimer = setInterval(() => {
+            if (!flvPlayer) { return; }
+            const info = flvPlayer.statisticsInfo || {};
+            if (video.videoWidth) {
+                document.getElementById('stRes').textContent = video.videoWidth + '×' + video.videoHeight;
+            }
+            document.getElementById('stFps').textContent = (info.speed || 0) + ' KB/s';
+            const buffered = video.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : 0;
+            document.getElementById('stBuf').textContent = buffered.toFixed(2);
+        }, 1000);
+    }
+
+    function playHls() {
+        const key = keyInput.value.trim();
+        if (!key) { setHint('请先填写 stream_key', true); return; }
+        stop();
+        const url = `${location.origin}/hls/${key}.m3u8`;
+        document.getElementById('stMode').textContent = 'HLS';
+        if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = url; // Safari 原生支持
+        } else {
+            setHint('当前浏览器不支持原生 HLS，Safari 可直接播放；Chrome/Edge 请用 flv.js 或引入 hls.js。', true);
+            return;
+        }
+        video.play().catch(() => { });
+        setHint('正在播放 ' + url + '（HLS 延迟通常 6~15 秒）');
+    }
+
+    async function loadRooms() {
+        const tbody = document.getElementById('rooms');
+        try {
+            const res = await fetch('/api/rooms');
+            const data = await res.json();
+            if (!data.rooms || data.rooms.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="4" class="hint">还没有直播间，先调用 POST /api/rooms 创建一个</td></tr>';
+                return;
+            }
+            tbody.innerHTML = data.rooms.map(room => `
+                <tr data-key="${room.streamKey}" style="cursor:pointer">
+                    <td>${room.name}</td>
+                    <td><code>${room.streamKey}</code></td>
+                    <td>${room.online ? '🟢 在线' : '⚪ 离线'}</td>
+                    <td>${room.viewerCount}</td>
+                </tr>`).join('');
+            tbody.querySelectorAll('tr[data-key]').forEach(tr => {
+                tr.onclick = () => {
+                    keyInput.value = tr.dataset.key;
+                    setHint('已填入 stream_key：' + tr.dataset.key);
+                };
+            });
+        } catch (err) {
+            tbody.innerHTML = `<tr><td colspan="4" class="hint err">加载失败：${err.message}</td></tr>`;
+        }
+    }
+
+    document.getElementById('playFlv').onclick = playFlv;
+    document.getElementById('playHls').onclick = playHls;
+    document.getElementById('stop').onclick = () => { stop(); setHint('已停止'); };
+    document.getElementById('refresh').onclick = loadRooms;
+    loadRooms();
+</script>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <title>LiveBridge 标签页直播</title>
+    <link rel="stylesheet" href="popup.css"/>
+</head>
+<body>
+<header>
+    <div class="brand">
+        <span class="logo"></span>
+        <div>
+            <h1>标签页直播</h1>
+            <p id="subtitle">推流到 LiveBridge</p>
+        </div>
+    </div>
+    <span class="badge" id="badge">未开始</span>
+</header>
+
+<main>
+    <label class="field">
+        <span>服务地址</span>
+        <input id="server" type="text" value="http://localhost:8080" spellcheck="false"/>
+    </label>
+
+    <label class="field">
+        <span>直播间</span>
+        <div class="row">
+            <select id="room"></select>
+            <button id="refresh" class="icon" title="刷新房间列表">↻</button>
+        </div>
+    </label>
+
+    <div class="grid">
+        <label class="field">
+            <span>最高分辨率</span>
+            <select id="maxHeight">
+                <option value="480">480p</option>
+                <option value="720" selected>720p</option>
+                <option value="1080">1080p</option>
+            </select>
+        </label>
+        <label class="field">
+            <span>码率</span>
+            <select id="bitrate">
+                <option value="1500000">1.5 Mbps</option>
+                <option value="2500000" selected>2.5 Mbps</option>
+                <option value="4000000">4 Mbps</option>
+            </select>
+        </label>
+    </div>
+
+    <label class="check">
+        <input id="audio" type="checkbox"/>
+        <span>采集标签页声音<em>（实验性，需浏览器支持 AAC 编码）</em></span>
+    </label>
+
+    <button id="action" class="primary">开始直播当前标签页</button>
+
+    <div class="stats" id="stats" hidden>
+        <div><b id="statTime">00:00</b><span>时长</span></div>
+        <div><b id="statKbps">0</b><span>kbps</span></div>
+        <div><b id="statFrames">0</b><span>帧</span></div>
+        <div><b id="statRes">-</b><span>分辨率</span></div>
+    </div>
+
+    <p class="notice" id="notice" hidden></p>
+</main>
+
+<footer>
+    <a id="playerLink" href="#" target="_blank">打开播放页 ↗</a>
+    <span id="hint">H.264 · WebCodecs · WebSocket</span>
+</footer>
+
+<script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>LiveBridge 投屏台</title>
+    <style>
+        :root {
+            --bg: #f5f6f8;
+            --panel: #ffffff;
+            --border: #e2e5ea;
+            --border-strong: #cfd4dc;
+            --text: #1a1d21;
+            --muted: #6b7280;
+            --accent: #2563eb;
+            --accent-soft: #eaf0ff;
+            --live: #16a34a;
+            --warn: #d97706;
+            --danger: #dc2626;
+            --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 12px rgba(16, 24, 40, .04);
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body { height: 100%; }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font: 14px/1.55 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* ---------------- 顶部 ---------------- */
+        header {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            padding: 14px 24px;
+            background: var(--panel);
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 30;
+            flex-wrap: wrap;
+        }
+
+        .brand { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+        .brand h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
+        .brand span { color: var(--muted); font-size: 12px; }
+
+        .field { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+
+        select, button {
+            font: inherit;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: #fff;
+            padding: 7px 12px;
+            color: var(--text);
+            cursor: pointer;
+            transition: border-color .15s, background .15s, opacity .15s;
+        }
+
+        select { font-size: 12px; padding: 6px 10px; max-width: 210px; }
+        button:hover:not(:disabled) { border-color: var(--border-strong); background: #fbfcfe; }
+        button:disabled { opacity: .5; cursor: not-allowed; }
+        button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+        button.primary:hover:not(:disabled) { background: #1d4fd7; }
+        a.ghost { color: var(--muted); font-size: 12px; text-decoration: none; }
+        a.ghost:hover { color: var(--accent); }
+
+        /* ---------------- 主体 ---------------- */
+        .board {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+            gap: 120px;
+            padding: 22px 28px 40px;
+            align-items: start;
+            max-width: 1280px;
+            margin: 0 auto;
+        }
+
+        .pane-head {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 0 4px 10px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #374151;
+        }
+
+        .pane-head .count {
+            font-weight: 500;
+            font-size: 12px;
+            color: var(--muted);
+            background: #eef0f4;
+            border-radius: 20px;
+            padding: 1px 8px;
+        }
+
+        .pane-head .hint { margin-left: auto; font-weight: 400; font-size: 11px; color: var(--muted); }
+
+        .list { display: flex; flex-direction: column; gap: 10px; }
+
+        /* ---------------- 卡片 ---------------- */
+        .card {
+            position: relative;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 12px 14px;
+            box-shadow: var(--shadow);
+            transition: border-color .15s, transform .12s, box-shadow .15s;
+        }
+
+        .card.offline { opacity: .62; }
+        .card.casting { border-color: #bfd3ff; background: linear-gradient(0deg, #f8faff, #fff); }
+        .card.drop-target {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, .18);
+            transform: translateY(-1px);
+        }
+
+        .card-main { min-width: 0; flex: 1; }
+
+        .title {
+            font-size: 13.5px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .meta {
+            font-size: 11.5px;
+            color: var(--muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .meta.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .meta.casting { color: var(--accent); }
+        .meta.warn { color: var(--warn); }
+
+        .badge {
+            font-size: 10.5px;
+            font-weight: 500;
+            padding: 1px 7px;
+            border-radius: 20px;
+            background: #eef0f4;
+            color: var(--muted);
+            flex: none;
+        }
+
+        .badge.live { background: #e8f7ee; color: var(--live); }
+        .badge.live::before {
+            content: "";
+            display: inline-block;
+            width: 5px; height: 5px;
+            border-radius: 50%;
+            background: var(--live);
+            margin-right: 5px;
+            vertical-align: 1px;
+            animation: pulse 1.6s ease-in-out infinite;
+        }
+
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+
+        /* ---------------- 连接点 ---------------- */
+        .port {
+            position: absolute;
+            width: 15px;
+            height: 15px;
+            padding: 0;
+            border-radius: 50%;
+            background: #fff;
+            border: 2px solid var(--border-strong);
+            cursor: crosshair;
+            touch-action: none;
+            z-index: 6;
+            transition: transform .12s, border-color .15s, background .15s;
+        }
+
+        .port:hover:not(:disabled) { transform: scale(1.18); border-color: var(--accent); background: var(--accent-soft); }
+        .port:disabled { cursor: not-allowed; opacity: .5; }
+
+        .port.out { right: -8px; top: 50%; margin-top: -7.5px; }
+        .port.in { left: -8px; top: 50%; margin-top: -7.5px; }
+
+        .card.casting .port.in { border-color: var(--accent); background: var(--accent); }
+
+        /* 拖拽热区：卡片右侧 1/3 的整块区域都能起拖，不用去对准小圆点 */
+        .drag-zone {
+            position: absolute;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            width: 33.34%;
+            border-radius: 0 11px 11px 0;
+            cursor: grab;
+            touch-action: none;
+            z-index: 4;
+            transition: background .15s;
+        }
+
+        .drag-zone:hover { background: linear-gradient(90deg, rgba(37, 99, 235, 0), rgba(37, 99, 235, .07)); }
+        .card.stream.offline .drag-zone { cursor: default; }
+        .card.stream.offline .drag-zone:hover { background: none; }
+        body.dragging .drag-zone { cursor: crosshair; }
+
+        /* ---------------- 连线 ---------------- */
+        #wires {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 20;
+            overflow: visible;
+        }
+
+        .wire {
+            fill: none;
+            stroke: var(--accent);
+            stroke-width: 2;
+            stroke-linecap: round;
+            opacity: .8;
+            pointer-events: stroke;
+            cursor: pointer;
+            transition: opacity .15s, stroke-width .15s;
+        }
+
+        .wire:hover { opacity: 1; stroke-width: 3.2; }
+        .wire.active { stroke-dasharray: 9 7; animation: flow 1.1s linear infinite; }
+        .wire.stale { stroke: #9ca3af; stroke-dasharray: 4 5; opacity: .6; }
+
+        @keyframes flow { to { stroke-dashoffset: -16; } }
+
+        .wire.temp {
+            stroke-dasharray: 7 6;
+            opacity: .75;
+            pointer-events: none;
+            animation: flow 1.1s linear infinite;
+        }
+
+        body.dragging { cursor: crosshair; user-select: none; }
+
+        /* ---------------- 空状态 ---------------- */
+        .empty {
+            border: 1px dashed var(--border-strong);
+            border-radius: 12px;
+            padding: 22px 18px;
+            text-align: center;
+            color: var(--muted);
+            font-size: 12.5px;
+            background: rgba(255, 255, 255, .6);
+        }
+
+        .empty b { display: block; color: var(--text); font-size: 13px; margin-bottom: 6px; }
+        .empty ul { margin: 10px 0 0; padding-left: 18px; text-align: left; line-height: 1.9; }
+        .empty code { background: #eef1f5; padding: 1px 5px; border-radius: 4px; }
+
+        /* ---------------- 提示条 ---------------- */
+        #toast {
+            position: fixed;
+            left: 50%;
+            bottom: 28px;
+            transform: translate(-50%, 12px);
+            background: #111827;
+            color: #fff;
+            padding: 9px 16px;
+            border-radius: 10px;
+            font-size: 12.5px;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .2s, transform .2s;
+            z-index: 60;
+            max-width: 70vw;
+            text-align: center;
+        }
+
+        #toast.show { opacity: .95; transform: translate(-50%, 0); }
+        #toast.error { background: #991b1b; }
+
+        .disconnect {
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: #fff;
+            color: var(--muted);
+        }
+
+        .disconnect:hover { color: var(--danger); border-color: #f3c9c9; background: #fff6f6; }
+
+        @media (max-width: 880px) {
+            .board { grid-template-columns: 1fr; gap: 18px; padding: 16px; }
+            #wires { display: none; }
+            .port { display: none; }
+            header { padding: 12px 16px; }
+        }
+    </style>
+</head>
+<body>
+<header>
+    <div class="brand">
+        <h1>投屏台</h1>
+        <span>左侧拖一条线到右侧设备，即开始投屏</span>
+    </div>
+
+    <label class="field">推送地址
+        <select id="hostSelect" title="电视访问本机用的局域网地址"></select>
+    </label>
+
+    <label class="field">格式
+        <select id="formatSelect" title="默认 HTTP-FLV（低延迟）；个别设备只认 HLS 时再切换">
+            <option value="flv" selected>HTTP-FLV（默认）</option>
+            <option value="hls">HLS</option>
+        </select>
+    </label>
+
+    <button id="scanBtn" class="primary">扫描设备</button>
+    <a class="ghost" href="/console.html">直播间管理 →</a>
+    <a class="ghost" href="/player.html">播放页 →</a>
+</header>
+
+<main class="board">
+    <section class="pane">
+        <div class="pane-head">
+            视频流 <span class="count" id="streamCount">0</span>
+            <span class="hint">按住卡片右侧拖动</span>
+        </div>
+        <div class="list" id="streamList"></div>
+    </section>
+
+    <section class="pane">
+        <div class="pane-head">
+            DLNA 播放设备 <span class="count" id="deviceCount">0</span>
+            <span class="hint" id="deviceHint"></span>
+        </div>
+        <div class="list" id="deviceList"></div>
+    </section>
+</main>
+
+<svg id="wires" xmlns="http://www.w3.org/2000/svg"></svg>
+<div id="toast"></div>
+
+<script>
+    const $ = (selector) => document.querySelector(selector);
+    const streamList = $('#streamList');
+    const deviceList = $('#deviceList');
+    const wires = $('#wires');
+    const toastEl = $('#toast');
+
+    const state = {
+        streams: [],
+        devices: [],
+        hosts: [],
+        host: '',
+        format: 'flv',
+        drag: null,
+        loading: false
+    };
+
+    /* ----------------------------- 工具 ----------------------------- */
+
+    function esc(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    let toastTimer = null;
+
+    function toast(message, isError) {
+        toastEl.textContent = message;
+        toastEl.className = 'show' + (isError ? ' error' : '');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toastEl.className = ''; }, 3600);
+    }
+
+    function centerOf(el) {
+        const rect = el.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+
+    function curve(a, b) {
+        // 控制点偏移不超过水平间距的一半，否则贝塞尔曲线会在中间"打结"
+        const gap = Math.abs(b.x - a.x);
+        const dx = Math.max(26, Math.min(170, gap * 0.5)) * (b.x >= a.x ? 1 : -1);
+        return `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`;
+    }
+
+    /* ----------------------------- 连线绘制 ----------------------------- */
+
+    function drawWires() {
+        const parts = [];
+
+        for (const device of state.devices) {
+            if (!device.streamKey) continue;
+            const from = document.querySelector(`.port.out[data-key="${CSS.escape(device.streamKey)}"]`);
+            const to = document.querySelector(`.port.in[data-udn="${CSS.escape(device.udn)}"]`);
+            if (!from || !to) continue;
+            const active = device.online && device.streamOnline;
+            const cls = device.streamOnline ? (active ? 'wire active' : 'wire') : 'wire stale';
+            parts.push(`<path class="${cls}" data-udn="${esc(device.udn)}"
+                              d="${curve(centerOf(from), centerOf(to))}"></path>`);
+        }
+
+        if (state.drag) {
+            parts.push(`<path class="wire temp" d="${curve(state.drag.from, state.drag.to)}"></path>`);
+        }
+
+        wires.innerHTML = parts.join('');
+    }
+
+    let redrawScheduled = false;
+
+    function scheduleRedraw() {
+        if (redrawScheduled) return;
+        redrawScheduled = true;
+        requestAnimationFrame(() => {
+            redrawScheduled = false;
+            drawWires();
+        });
+    }
+
+    /* ----------------------------- 渲染 ----------------------------- */
+
+    function renderStreams() {
+        $('#streamCount').textContent = state.streams.length;
+
+        if (!state.streams.length) {
+            streamList.innerHTML = `
+                <div class="empty">
+                    <b>还没有直播间</b>
+                    先创建一个房间，再用 OBS / ffmpeg 推流：
+                    <ul>
+                        <li><code>curl -X POST localhost:8080/api/rooms -H "Content-Type: application/json" -d '{"name":"我的直播"}'</code></li>
+                        <li>拿到 <code>stream_key</code> 后推流到 <code>rtmp://本机IP:1935/live/{stream_key}</code></li>
+                    </ul>
+                </div>`;
+            return;
+        }
+
+        streamList.innerHTML = state.streams.map(room => `
+            <div class="card stream ${room.online ? '' : 'offline'}" data-key="${esc(room.streamKey)}">
+                <div class="drag-zone" title="按住卡片右侧拖到设备即可投屏"></div>
+                <div class="card-main">
+                    <div class="title">
+                        ${esc(room.name)}
+                        ${room.online ? '<span class="badge live">直播中</span>' : '<span class="badge">未推流</span>'}
+                    </div>
+                    <div class="meta mono">${esc(room.streamKey)}</div>
+                    <div class="meta">${room.online
+                        ? `观众 ${room.viewerCount} 人 · 已播 ${formatUptime(room.uptimeMs)}`
+                        : '等待推流端接入'}</div>
+                </div>
+                <button class="port out" data-key="${esc(room.streamKey)}"
+                        ${room.online ? '' : 'disabled'}
+                        title="拖到右侧设备上投屏"></button>
+            </div>`).join('');
+    }
+
+    function renderDevices() {
+        $('#deviceCount').textContent = state.devices.filter(d => d.online).length;
+
+        if (!state.devices.length) {
+            deviceList.innerHTML = `
+                <div class="empty">
+                    <b>还没有发现 DLNA 设备</b>
+                    点右上角「扫描设备」，并确认：
+                    <ul>
+                        <li>电视/音箱已开启「投屏 / DLNA / 多屏互动」功能</li>
+                        <li>设备和本机在<b>同一个局域网</b>，且不是访客网络（AP 隔离会挡住组播）</li>
+                        <li>Windows 防火墙允许 Java 访问专用网络</li>
+                    </ul>
+                </div>`;
+            return;
+        }
+
+        deviceList.innerHTML = state.devices.map(device => {
+            const casting = !!device.streamKey;
+            return `
+            <div class="card device ${device.online ? '' : 'offline'} ${casting ? 'casting' : ''}"
+                 data-udn="${esc(device.udn)}">
+                <button class="port in" data-udn="${esc(device.udn)}"
+                        ${device.online ? '' : 'disabled'}
+                        title="接收左侧拖来的流"></button>
+                <div class="card-main">
+                    <div class="title">${esc(device.name)}</div>
+                    <div class="meta">${esc(device.manufacturer)} · ${esc(device.model)}</div>
+                    ${casting
+                        ? `<div class="meta casting ${device.streamOnline ? '' : 'warn'}">${device.streamOnline ? '▶' : '⚠'}
+                             ${esc(device.roomName)} · ${esc(device.format.toUpperCase())}
+                             ${device.streamOnline ? '' : '（流已断开）'}</div>`
+                        : `<div class="meta">${device.online ? '空闲' : '离线'}</div>`}
+                </div>
+                ${casting ? `<button class="disconnect" data-stop="${esc(device.udn)}">断开</button>` : ''}
+            </div>`;
+        }).join('');
+    }
+
+    function formatUptime(ms) {
+        if (!ms || ms < 0) return '0s';
+        const total = Math.floor(ms / 1000);
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = total % 60;
+        if (h > 0) return `${h}h${m}m`;
+        if (m > 0) return `${m}m${s}s`;
+        return `${s}s`;
+    }
+
+    function render() {
+        renderStreams();
+        renderDevices();
+        scheduleRedraw();
+    }
+
+    /* ----------------------------- 数据 ----------------------------- */
+
+    async function loadInfo() {
+        try {
+            const res = await fetch('/api/dlna/info');
+            const info = await res.json();
+            state.hosts = info.hosts || [];
+            state.host = state.hosts[0] || '';
+            const select = $('#hostSelect');
+            if (!state.hosts.length) {
+                select.innerHTML = '<option value="">未找到局域网地址</option>';
+                select.disabled = true;
+            } else {
+                select.innerHTML = state.hosts
+                    .map(host => `<option value="${esc(host)}">${esc(host)}:${info.httpPort}</option>`)
+                    .join('');
+                select.disabled = state.hosts.length === 1;
+                select.value = state.host;
+            }
+        } catch (err) {
+            toast('读取局域网地址失败：' + err.message, true);
+        }
+    }
+
+    async function refresh() {
+        if (state.drag) return; // 拖拽过程中不重绘，避免打断连线
+        try {
+            const [roomsRes, devicesRes] = await Promise.all([
+                fetch('/api/rooms'),
+                fetch('/api/dlna/devices')
+            ]);
+            const rooms = await roomsRes.json();
+            const devices = await devicesRes.json();
+            state.streams = rooms.rooms || [];
+            state.devices = Array.isArray(devices) ? devices : [];
+            render();
+        } catch (err) {
+            // 轮询失败不打扰用户，下一轮会重试
+        }
+    }
+
+    async function scan() {
+        const button = $('#scanBtn');
+        button.disabled = true;
+        button.textContent = '扫描中…';
+        try {
+            const res = await fetch('/api/dlna/scan', { method: 'POST' });
+            const result = await res.json();
+            if (!res.ok) {
+                toast(result.message || '扫描失败', true);
+            } else {
+                toast(result.deviceCount > 0
+                    ? `${result.message}（${result.elapsedMs}ms）`
+                    : '未发现 DLNA 设备，检查电视是否开启投屏、是否同一网段', result.deviceCount === 0);
+            }
+            await refresh();
+        } catch (err) {
+            toast('扫描失败：' + err.message, true);
+        } finally {
+            button.disabled = false;
+            button.textContent = '扫描设备';
+        }
+    }
+
+    async function cast(streamKey, udn) {
+        const stream = state.streams.find(s => s.streamKey === streamKey);
+        const device = state.devices.find(d => d.udn === udn);
+        toast(`正在推送到「${device ? device.name : udn}」…`);
+
+        try {
+            const res = await fetch('/api/dlna/cast', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    udn,
+                    streamKey,
+                    format: state.format,
+                    host: state.host
+                })
+            });
+            const body = await res.json();
+            if (!res.ok) {
+                toast(body.message || '投屏失败', true);
+                return;
+            }
+            toast(`已连线：${stream ? stream.name : streamKey} → ${device ? device.name : udn}`);
+            await refresh();
+        } catch (err) {
+            toast('投屏失败：' + err.message, true);
+        }
+    }
+
+    async function disconnect(udn) {
+        const device = state.devices.find(d => d.udn === udn);
+        if (!confirm(`断开「${device ? device.name : udn}」的投屏？`)) return;
+        try {
+            const res = await fetch('/api/dlna/stop', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ udn })
+            });
+            if (!res.ok) {
+                const body = await res.json().catch(() => ({}));
+                toast(body.message || '断开失败', true);
+                return;
+            }
+            toast('已断开');
+            await refresh();
+        } catch (err) {
+            toast('断开失败：' + err.message, true);
+        }
+    }
+
+    /* ----------------------------- 拖拽连线 ----------------------------- */
+
+    /**
+     * 判断点击位置是否落在卡片的拖拽热区。
+     *
+     * 热区是卡片右侧 1/3 —— 原来只有右边缘那个 15px 的小圆点能拖，
+     * 鼠标得精确对准，改成整块区域后随手一拖就行。
+     */
+    function isInDragZone(card, clientX) {
+        const rect = card.getBoundingClientRect();
+        return clientX >= rect.left + rect.width * (2 / 3);
+    }
+
+    document.addEventListener('pointerdown', (event) => {
+        // 只响应左键（触屏的 pointerdown button 也是 0）
+        if (event.button !== 0) return;
+
+        const port = event.target.closest('.port.out');
+        let anchor = null;
+        let streamKey = null;
+
+        if (port) {
+            if (port.disabled) return;
+            anchor = port;
+            streamKey = port.dataset.key;
+        } else {
+            // 卡片右侧 1/3 都是热区，不用精确对准那个小圆点
+            const card = event.target.closest('.card.stream');
+            if (!card || card.classList.contains('offline')) return;
+            if (!isInDragZone(card, event.clientX)) return;
+            anchor = card.querySelector('.port.out') || card;
+            streamKey = card.dataset.key;
+        }
+
+        event.preventDefault();
+        state.drag = {
+            streamKey,
+            from: centerOf(anchor),
+            to: { x: event.clientX, y: event.clientY },
+            target: null
+        };
+        document.body.classList.add('dragging');
+        scheduleRedraw();
+    });
+
+    document.addEventListener('pointermove', (event) => {
+        if (!state.drag) return;
+        state.drag.to = { x: event.clientX, y: event.clientY };
+
+        const hovered = document.elementFromPoint(event.clientX, event.clientY);
+        const card = hovered ? hovered.closest('.card.device') : null;
+        document.querySelectorAll('.card.device.drop-target').forEach(el => el.classList.remove('drop-target'));
+        if (card && !card.classList.contains('offline')) {
+            card.classList.add('drop-target');
+            state.drag.target = card.dataset.udn;
+        } else {
+            state.drag.target = null;
+        }
+        scheduleRedraw();
+    });
+
+    document.addEventListener('pointerup', () => {
+        if (!state.drag) return;
+        const { streamKey, target } = state.drag;
+        state.drag = null;
+        document.body.classList.remove('dragging');
+        document.querySelectorAll('.card.device.drop-target').forEach(el => el.classList.remove('drop-target'));
+        scheduleRedraw();
+        if (target) {
+            cast(streamKey, target);
+        }
+    });
+
+    // 拖到窗口外松手时取消
+    window.addEventListener('blur', () => {
+        if (state.drag) {
+            state.drag = null;
+            document.body.classList.remove('dragging');
+            scheduleRedraw();
+        }
+    });
+
+    /* ----------------------------- 事件绑定 ----------------------------- */
+
+    wires.addEventListener('click', (event) => {
+        const path = event.target.closest('path.wire');
+        if (path && path.dataset.udn) disconnect(path.dataset.udn);
+    });
+
+    deviceList.addEventListener('click', (event) => {
+        const stopBtn = event.target.closest('[data-stop]');
+        if (stopBtn) disconnect(stopBtn.dataset.stop);
+    });
+
+    $('#scanBtn').addEventListener('click', scan);
+    $('#hostSelect').addEventListener('change', (event) => { state.host = event.target.value; });
+    $('#formatSelect').addEventListener('change', (event) => { state.format = event.target.value; });
+
+    window.addEventListener('resize', scheduleRedraw);
+    window.addEventListener('scroll', scheduleRedraw, true);
+
+    /* ----------------------------- 启动 ----------------------------- */
+
+    (async function boot() {
+        await loadInfo();
+        await refresh();
+        scan();                       // 首次进入自动扫一次
+        setInterval(refresh, 3000);   // 流状态与投屏关系轮询
+        setInterval(scheduleRedraw, 1000); // 兜底：布局变化后重画连线
+    })();
+</script>
+</body>
+</html>

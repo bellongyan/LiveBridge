@@ -1,0 +1,77 @@
+# =====================================================================
+# LiveBridge 配置
+# 所有状态保存在内存中，无数据库 / 缓存 / 外部服务依赖
+# =====================================================================
+server:
+  # HTTP 服务端口（REST API + HTTP-FLV + HLS 分发）
+  port: 8080
+  shutdown: graceful
+  # 关闭响应压缩，FLV 是持续输出的二进制流，压缩毫无收益且会增加延迟
+  compression:
+    enabled: false
+  error:
+    include-message: always
+    include-binding-errors: always
+
+spring:
+  application:
+    name: livebridge
+  # 阻塞型任务（房间回收、切片收尾、健康巡检）跑在虚拟线程上
+  threads:
+    virtual:
+      enabled: true
+  webflux:
+    static-path-pattern: /**
+
+livebridge:
+  rtmp:
+    # RTMP 推流服务开关
+    enabled: true
+    # RTMP 监听端口，推流地址 rtmp://localhost:1935/live/{stream_key}
+    port: 1935
+    # 应用名（推流地址中的 /live/ 部分）
+    app-name: live
+    boss-threads: 1
+    # 0 表示使用 Netty 默认值（CPU 核数 * 2）
+    worker-threads: 0
+    # 是否允许未在房间管理中注册的 stream_key 直接推流（便于快速自测）
+    accept-unknown-stream-keys: true
+    # 推流连接空闲（无音频/视频包）多久后判定为异常并断开，单位毫秒；0 表示不检查
+    publish-idle-timeout-ms: 30000
+
+  http:
+    # 对外暴露的基地址，用于拼接推流/播放地址；留空则自动推断
+    public-base-url: ""
+
+  flv:
+    # 单个 FLV 订阅者允许堆积的未发送字节上限，超过后丢弃非关键帧（保护服务端内存）
+    max-pending-bytes: 4194304
+    # GOP 缓存上限，用于新观众"秒开"（缓存最近一个关键帧起的帧序列）
+    gop-cache-max-bytes: 8388608
+
+  hls:
+    enabled: true
+    # 切片目标时长（毫秒），实际切片会在该时长之后最近的第一个关键帧处切断
+    target-duration-ms: 4000
+    # m3u8 播放列表中保留的切片数量
+    playlist-size: 6
+    # 内存中保留的切片上限（超出后淘汰最旧的切片）
+    segment-max-count: 12
+
+  dlna:
+    # DLNA 投屏（SSDP 发现 + UPnP AVTransport 推送）
+    enabled: true
+    # SSDP 搜索后等待设备响应的时长（毫秒），局域网设备多时可适当加大
+    scan-timeout-ms: 3000
+    # 推送给电视的媒体地址前缀。留空则自动探测本机局域网 IPv4；
+    # 机器有多块网卡、自动探测选错时，在这里写死，例如 http://192.168.1.8:8080
+    public-base-url: ""
+
+logging:
+  level:
+    root: INFO
+    io.livebridge: INFO
+    # 观众/推流端异常断开（Connection reset）是直播场景的常态，降噪避免刷屏
+    reactor.netty.channel.FluxReceive: ERROR
+    # RTMP 报文级别调试时把下面这行改成 DEBUG
+    io.livebridge.rtmp: INFO

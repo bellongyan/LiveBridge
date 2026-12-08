@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  结构化日志配置：
+  默认输出单行 JSON，便于 ELK / Loki / jq 直接消费；
+  启动时加 spring.profiles.active=dev 参数，退化为人类可读的彩色行日志。
+  关键字段（streamKey / roomId / traceId）以 key=value 形式写在 msg 中，可直接被 grep / 日志平台检索。
+-->
+<configuration>
+    <springProperty scope="context" name="appName" source="spring.application.name" defaultValue="livebridge"/>
+
+    <!-- ============ 默认：JSON 结构化输出 ============ -->
+    <springProfile name="!dev">
+        <appender name="JSON" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+                <timeZone>Asia/Shanghai</timeZone>
+                <customFields>{"app":"${appName}"}</customFields>
+                <includeMdcKeyName>streamKey</includeMdcKeyName>
+                <includeMdcKeyName>roomId</includeMdcKeyName>
+                <includeMdcKeyName>traceId</includeMdcKeyName>
+                <includeContext>false</includeContext>
+                <fieldNames>
+                    <timestamp>@timestamp</timestamp>
+                    <message>msg</message>
+                    <logger>logger</logger>
+                    <thread>thread</thread>
+                    <level>level</level>
+                    <stackTrace>stack</stackTrace>
+                </fieldNames>
+                <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
+                    <maxDepthPerThrowable>30</maxDepthPerThrowable>
+                    <maxLength>4096</maxLength>
+                    <rootCauseFirst>true</rootCauseFirst>
+                </throwableConverter>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="JSON"/>
+        </root>
+    </springProfile>
+
+    <!-- ============ dev：人类可读 ============ -->
+    <springProfile name="dev">
+        <appender name="PLAIN" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>%d{HH:mm:ss.SSS} %highlight(%-5level) [%thread] %cyan(%logger{36}) - %msg%n</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="PLAIN"/>
+        </root>
+    </springProfile>
+</configuration>

@@ -1,0 +1,23 @@
+target/
+cp.txt
+*.flv
+*.ts
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 文档类文件（不随代码提交）
+docs/
+
+# WorkBuddy 工作区数据
+.workbuddy/

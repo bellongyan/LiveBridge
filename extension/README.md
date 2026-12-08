@@ -1,0 +1,238 @@
+# LiveBridge 标签页直播扩展（Chrome / Edge）
+
+把**当前标签页**编码成 H.264，通过 WebSocket 推到 LiveBridge，实现"浏览器标签直播"。
+Chrome 与 Edge 同为 Chromium 内核，**同一份代码、同一个目录**都能直接加载。
+
+```
+tabCapture → MediaStream → MediaStreamTrackProcessor → VideoFrame
+     → VideoEncoder(H.264 / avc) → EncodedVideoChunk
+     → 组 FLV video tag → WebSocket → ws://host:8080/ws/publish/{stream_key}
+```
+
+---
+
+## 需要什么工具
+
+| 需要 | 说明 |
+| --- | --- |
+| **Chrome 116+ / Edge 116+** | 依赖 offscreen document（109+）与 WebCodecs（94+），116 起 API 稳定 |
+| **任意文本编辑器** | VS Code / Cursor / 记事本都行 |
+| **不需要 Node / npm / 打包工具** | 这是原生 MV3 扩展，没有构建步骤，改完代码在扩展页点"重新加载"即可 |
+| **不需要 Web Store 账号** | 开发者模式下"加载已解压的扩展程序"就能用 |
+
+调试只需要浏览器自带的 DevTools，见文末。
+
+---
+
+## 安装（30 秒）
+
+1. 打开 `chrome://extensions`（Edge 是 `edge://extensions`）
+2. 右上角打开 **开发者模式**
+3. 点 **加载已解压的扩展程序**，选择本目录 `extension/`
+4. 固定到工具栏（拼图图标 → 图钉）
+
+> 首次使用会弹权限确认：`tabCapture`（采集标签页）、`offscreen`（后台采集页）、
+> `activeTab`（只在点击时访问当前标签页）。不涉及任何远程代码。
+
+## 使用
+
+1. 先让 LiveBridge 跑起来，并有一个直播间（`POST /api/rooms`）
+2. **切到要直播的那个标签页**
+3. 点扩展图标 → 选直播间 → 点「开始直播当前标签页」
+4. 打开 `http://localhost:8080/player.html?key={stream_key}` 或投屏页验证
+
+推流期间扩展图标上会显示红色 `LIVE` 徽标；停止后徽标消失。
+
+### 多标签页同时直播
+
+Chrome **只允许一个 offscreen document**，所以多路不是多开文档，而是在同一个文档里
+按 `tabId` 维护多个会话（各有一套 采集流 → canvas → VideoEncoder → WebSocket）。
+
+用法：切到标签页 A → 点图标 → 选一个房间 → 开始；再切到标签页 B → 点图标 →
+选**另一个**房间 → 开始。徽标会从 `LIVE` 变成路数（`2`、`3`…）。
+
+- 同一个标签页重复启动会被拒（它会提示「已经在直播中」）
+- 一个房间只能有一路流，已被占用的房间在下拉框里是禁选的
+- 停掉其中一路，其它路不受影响
+- 关掉某个标签页，对应的那一路会自动收尾，不会留下僵尸流
+
+---
+
+## 目录结构
+
+```
+extension/
+├── manifest.json      # MV3 清单：权限、popup、service worker
+├── background.js      # service worker：状态机 + 调度（不做采集）
+├── popup.html/css/js  # 配置面板：选房间、画质、开始/停止、实时码率
+├── offscreen.html     # 隐藏页面，承载 getUserMedia + WebCodecs + WebSocket
+├── offscreen.js       # 采集 → 编码 → FLV 封装 → 发送（核心）
+└── README.md
+```
+
+**为什么要有 offscreen document**：MV3 的 service worker 没有 DOM、没有 `getUserMedia`，
+而且空闲 30 秒会被回收。把媒体管线放进 offscreen document，推流才能持续，
+即使 service worker 被回收也不影响（它只负责状态与徽标）。
+
+---
+
+## 关键实现点（改代码前先看）
+
+### 1. 必须自己定时出帧，不能直接读轨道
+
+最反直觉的一条。`tabCapture` 的帧率由**画面变化**决定：页面一静止就完全不产帧。
+实测一个静态页面 87 秒只出了 18 帧，中间断供 30 秒——后果是：
+
+- HLS 切片必须落在关键帧上，没有帧就切不出片，播放列表卡在几片不动；
+- FLV 时间戳出现几十秒的空洞，播放器直接放弃。
+
+所以 `offscreen.js` 里把流挂到 `<video>` 上，用 `setInterval` 按固定帧率重绘到 canvas，
+再用 `performance.now()` **自己造时间戳**。画面有没有变化都匀速出帧，时间轴才连续。
+
+```js
+video.srcObject = new MediaStream([videoTrack]);
+await video.play();
+setInterval(() => {
+  context.drawImage(video, 0, 0, canvas.width, canvas.height);
+  const frame = new VideoFrame(canvas, { timestamp: (performance.now() - startedAt) * 1000 });
+  encoder.encode(frame, { keyFrame });
+  frame.close();
+}, 1000 / 30);
+```
+
+### 2. `avc: { format: 'avc' }` 不能省
+
+```js
+encoder.configure({
+  codec: 'avc1.42E0' + level,   // level 按分辨率算，不能写死
+  width, height, bitrate, framerate: 30,
+  latencyMode: 'realtime',
+  avc: { format: 'avc' }        // 长度前缀（AVCC），FLV 要的就是这个
+});
+```
+
+`annexb`（起始码 `00 00 00 01`）是 MPEG-TS / Annex-B 用的，塞进 FLV 会花屏或只有第一帧。
+`level` 也不能写死：`1E` 是 Level 3.0，只够 720×576，1080p 会被编码器直接拒绝。
+
+### 2. 序列头必须先发
+
+`VideoEncoder` 在第一帧的 `metadata.decoderConfig.description` 里给出
+AVCDecoderConfigurationRecord（SPS/PPS）。它是**独立的一条消息**，必须在第一帧之前发：
+
+```js
+if (meta?.decoderConfig?.description) sendVideoConfig(meta.decoderConfig.description);
+```
+
+没发序列头 → 服务端不会生成 HLS（HTTP-FLV 能透传但浏览器解不出来）。
+
+### 3. 时间戳单位是微秒
+
+`chunk.timestamp` 是**微秒**，服务端要毫秒，所以 `chunk.timestamp / 1000`。
+写成原值会让播放速度变成 1000 倍。
+
+### 4. 关键帧每 2 秒一次
+
+```js
+const keyFrame = now - lastKeyframeAt >= 2000;
+encoder.encode(frame, { keyFrame });
+```
+
+服务端的 GOP 缓存从最近的关键帧开始，这个间隔直接等于**新观众首次出画的等待时间**，
+也决定 HLS 切片粒度。10 秒才一个关键帧，观众就要等 10 秒。
+
+### 5. 背压
+
+编码队列 `encoder.encodeQueueSize > 8` 时 `await sleep(8)`；发送端
+`ws.bufferedAmount > 4MB` 时丢帧。不处理的话，慢网络下内存会一路涨到标签页被 OOM。
+
+### 6. 标签页会被静音
+
+勾选"采集标签页声音"后，Chrome 会把该标签页的音频输出重定向到采集流，本地就听不到了。
+`offscreen.js` 里用 `AudioContext` 把它接回扬声器：
+
+```js
+const ctx = new AudioContext();
+ctx.createMediaStreamSource(stream).connect(ctx.destination);
+```
+
+---
+
+## 音频是实验性的
+
+服务端只认 **AAC**，不转码。浏览器扩展里音频要过两关：
+
+1. `AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', ... })` 是否支持（Chromium 各版本不一）；
+2. 部分浏览器只能出 Opus，而 Opus 无法封进 FLV / MPEG-TS。
+
+所以**默认关闭音频**。当前版本（v1.0.0）只做了视频链路，音频开关保留给后续扩展：
+真要加，就按 `docs/INGEST.md` 第 4.7 节接 `AudioEncoder`，输出 `AF 00 + ASC` 序列头与 `AF 01 + 裸帧`。
+
+> 如果你只是直播 PPT、网页操作演示，纯视频完全够用。
+
+---
+
+## 调试
+
+| 要看什么 | 怎么看 |
+| --- | --- |
+| popup 的日志 | 右键扩展图标 → 审查弹出内容 → Console |
+| service worker 日志 | `chrome://extensions` → 本扩展 → 点 "Service Worker" |
+| **采集/编码日志（最重要）** | `chrome://extensions` → 本扩展 → 点 "检查视图 offscreen.html" → Console |
+| 推流是否真的成功 | `curl -s http://localhost:8080/api/rooms`，看 `online` 与 `viewerCount` |
+| 画面是否正常 | `http://localhost:8080/player.html?key={stream_key}` |
+
+常见问题：
+
+| 现象 | 原因 |
+| --- | --- |
+| 点开始没反应，控制台报 `Extension has not been invoked` | 必须先点扩展图标（用户手势）再调 `tabCapture.getMediaStreamId` |
+| `编码失败：The provided resolution ... exceeds the maximum coded area ... supported by the AVC level (3.0)` | 历史 bug：codec 写死成 Level 3.0，1080p 超出上限。现在会按分辨率自动选 level（720p→3.1，1080p→4.0），若仍报说明浏览器不支持该 level，降到 720p |
+| `无法采集标签页` | 当前页是 `chrome://`、扩展商店、PDF 查看器等受保护页面，换普通网页 |
+| 房间 `online=true` 但播放页黑屏 | 序列头没发或 `avc` 格式写成了 `annexb`；看 offscreen 控制台是否有 `编码失败` |
+| 播放速度飞快/卡死 | 时间戳单位错了（微秒 vs 毫秒） |
+| 连接 1008 关闭 | 同一个 stream_key 已经有推流端，先停旧的 |
+| 切走标签页后画面不动 | 标签页在后台会被降频渲染，这是 Chrome 的行为；需要持续画面就保持该标签在前台 |
+
+---
+
+## 为什么固定用 H.264，不做 H.265
+
+在本机（Windows + Edge）实测 `VideoEncoder.isConfigSupported`：
+
+| codec 字符串 | 1280×720 | 1920×1080 |
+| --- | --- | --- |
+| `hvc1.1.6.L93.B0` | false | — |
+| `hvc1.1.6.L120.B0` | — | false |
+| `hev1.1.6.L93.B0` | false | — |
+| `avc1.42E028` | true | true |
+
+浏览器侧就没有 HEVC 编码能力，换编码器都无从谈起。即使换到有硬件 HEVC 编码的机器，
+这条链路还有两个绕不过去的坎：
+
+1. **FLV 装不下标准 HEVC**：标准 FLV 的 codec id 只有 7=AVC，HEVC 要走
+   enhanced-FLV（`isExHeader=1` + FourCC `hvc1`），而 flv.js / hls.js 都不认，
+   浏览器端会直接放不出来。
+2. **HLS 侧要换 TS 里的 HEVC 封装**：stream_type 改 `0x24`，参数集要从 hvcC 里拆出
+   VPS/SPS/PPS 前置到每个关键帧，播放端还得支持 HEVC。
+
+要省带宽，实际更有效的是降分辨率 + 调码率（720p / 2.5 Mbps 已经够看 PPT 和操作演示），
+而不是换编码格式。
+
+---
+
+## 已验证 / 未验证
+
+- ✅ 扩展产出的**字节布局**（9 字节头 + FLV tag）已用等价的 Node 脚本打到真实服务验证：
+  147 个视频 tag 全部通过服务端校验，HLS 正常生成。
+- ✅ **多路会话逻辑**用桩环境实际驱动 `offscreen.js` 验证（14 项）：两个 tabId 各建一套
+  编码器/WebSocket、重复启动被拒、停一路另一路继续出帧、全部停止后清空。
+- ✅ **状态表**用桩环境驱动 `background.js` 验证（13 项）：徽标 `LIVE`/`2` 切换、
+  房间占用互斥、按 tabId 查询、空闲后才关闭 offscreen 文档。
+- ✅ 服务端同时接两路流实测：`win01` / `win02` 双在线，切片 4.0s 稳定，日志 0 告警。
+- ✅ JS 语法、manifest 合法性校验通过。
+- ⚠️ 未在真实浏览器里跑过完整点击流程（本机无头浏览器无法交互授权 tabCapture），
+  首次加载如有报错，按上面"调试"表看 offscreen 控制台。
+
+---
+
+相关：[推流接入文档](../docs/INGEST.md) · [主 README](../README.md)

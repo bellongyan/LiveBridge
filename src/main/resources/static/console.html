@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>LiveBridge 控制台</title>
+    <style>
+        :root {
+            --bg: #f5f6f8;
+            --panel: #ffffff;
+            --border: #e2e5ea;
+            --border-strong: #cfd4dc;
+            --text: #1a1d21;
+            --muted: #6b7280;
+            --accent: #2563eb;
+            --accent-soft: #eaf0ff;
+            --live: #16a34a;
+            --warn: #d97706;
+            --danger: #dc2626;
+            --danger-soft: #fef2f2;
+            --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 4px 12px rgba(16, 24, 40, .04);
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font: 14px/1.55 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* ---------------- 顶部 ---------------- */
+        header {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 14px 28px;
+            background: var(--panel);
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 30;
+            flex-wrap: wrap;
+        }
+
+        .brand { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+        .brand h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
+        .brand span { color: var(--muted); font-size: 12px; }
+
+        .health { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+        .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+        .dot.ok { background: var(--live); box-shadow: 0 0 0 3px rgba(22, 163, 74, .12); }
+        .dot.bad { background: var(--danger); box-shadow: 0 0 0 3px rgba(220, 38, 38, .12); }
+
+        a.nav {
+            font-size: 12px;
+            color: var(--muted);
+            text-decoration: none;
+            padding: 6px 10px;
+            border-radius: 8px;
+            border: 1px solid transparent;
+        }
+        a.nav:hover { color: var(--accent); background: var(--accent-soft); }
+
+        /* ---------------- 通用控件 ---------------- */
+        button, input, select {
+            font: inherit;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: #fff;
+            padding: 7px 12px;
+            color: var(--text);
+            outline: none;
+        }
+
+        button { cursor: pointer; transition: .15s; }
+        button:hover:not(:disabled) { border-color: var(--border-strong); }
+        button:disabled { opacity: .5; cursor: not-allowed; }
+
+        input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+        button.primary {
+            background: var(--accent);
+            border-color: var(--accent);
+            color: #fff;
+            font-weight: 500;
+        }
+        button.primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; }
+
+        button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+        button.ghost:hover:not(:disabled) { color: var(--text); }
+
+        button.danger { color: var(--danger); border-color: #f3d5d5; background: #fff; }
+        button.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: #eab8b8; }
+
+        button.mini { padding: 3px 8px; font-size: 12px; border-radius: 6px; }
+
+        /* ---------------- 主体 ---------------- */
+        main { max-width: 1240px; margin: 0 auto; padding: 22px 24px 60px; }
+
+        .card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+        }
+
+        .create { padding: 16px 18px; margin-bottom: 18px; }
+        .create h2 {
+            font-size: 13px;
+            margin: 0 0 12px;
+            font-weight: 600;
+            color: var(--muted);
+            letter-spacing: .4px;
+            text-transform: uppercase;
+        }
+
+        .create-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        .create-row input[name="name"] { flex: 1 1 260px; min-width: 200px; }
+        .create-row input[name="streamKey"] { flex: 0 1 220px; min-width: 160px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+        .hint { font-size: 12px; color: var(--muted); }
+
+        /* ---------------- 列表 ---------------- */
+        .list-head {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin: 0 2px 10px;
+            font-size: 12px;
+            color: var(--muted);
+        }
+        .list-head strong { color: var(--text); font-weight: 600; }
+        .spacer { margin-left: auto; }
+
+        table { width: 100%; border-collapse: separate; border-spacing: 0; }
+
+        thead th {
+            text-align: left;
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--muted);
+            padding: 10px 14px;
+            background: #fafbfc;
+            border-bottom: 1px solid var(--border);
+            white-space: nowrap;
+        }
+        thead th:first-child { border-top-left-radius: 12px; }
+        thead th:last-child { border-top-right-radius: 12px; }
+
+        tbody td {
+            padding: 12px 14px;
+            border-bottom: 1px solid var(--border);
+            vertical-align: middle;
+        }
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background: #fbfcfd; }
+
+        .state { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; }
+        .state.live { color: var(--live); font-weight: 500; }
+        .state.idle { color: var(--muted); }
+        .state .uptime { color: var(--muted); font-size: 12px; font-weight: 400; }
+
+        .name { font-weight: 500; }
+        .name-input { width: 100%; padding: 4px 8px; font-weight: 500; }
+
+        .key {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12.5px;
+            background: #f6f7f9;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 2px 7px;
+            white-space: nowrap;
+        }
+        .key-input {
+            width: 100%;
+            padding: 4px 8px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12.5px;
+        }
+
+        .links { display: flex; gap: 5px; flex-wrap: wrap; }
+
+        .actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+
+        .empty { padding: 46px 20px; text-align: center; color: var(--muted); }
+        .empty strong { display: block; color: var(--text); margin-bottom: 6px; font-weight: 500; }
+
+        .row-editing { background: var(--accent-soft) !important; }
+        .row-deleting { background: var(--danger-soft) !important; }
+
+        /* ---------------- 提示 ---------------- */
+        .toast {
+            position: fixed;
+            left: 50%;
+            bottom: 26px;
+            transform: translate(-50%, 12px);
+            background: #111827;
+            color: #fff;
+            font-size: 13px;
+            padding: 9px 16px;
+            border-radius: 999px;
+            opacity: 0;
+            pointer-events: none;
+            transition: .2s;
+            z-index: 90;
+            max-width: 80vw;
+            text-align: center;
+        }
+        .toast.show { opacity: 1; transform: translate(-50%, 0); }
+        .toast.error { background: var(--danger); }
+
+        .error-line { color: var(--danger); font-size: 12px; margin-top: 8px; }
+
+        @media (max-width: 860px) {
+            .hide-sm { display: none; }
+        }
+    </style>
+</head>
+<body>
+<header>
+    <div class="brand">
+        <h1>LiveBridge 控制台</h1>
+        <span>直播间管理</span>
+    </div>
+    <span class="health"><i class="dot" id="healthDot"></i><span id="healthText">检查中…</span></span>
+    <a class="nav" href="/cast.html">投屏台</a>
+    <a class="nav" href="/player.html">播放测试</a>
+    <button class="ghost" id="refreshBtn">刷新</button>
+</header>
+
+<main>
+    <section class="card create">
+        <h2>新建直播间</h2>
+        <div class="create-row">
+            <input name="name" id="newName" placeholder="房间名称（留空自动生成）" maxlength="64"/>
+            <input name="streamKey" id="newKey" placeholder="推流密钥（留空随机 16 位）"/>
+            <button class="primary" id="createBtn">创建</button>
+            <span class="hint">密钥只能包含字母、数字、下划线、连字符，4~64 位</span>
+        </div>
+        <div class="error-line" id="createError" hidden></div>
+    </section>
+
+    <div class="list-head">
+        <strong id="summary">加载中…</strong>
+        <span class="spacer"></span>
+        <span id="refreshHint">每 3 秒自动刷新</span>
+    </div>
+
+    <section class="card" id="listCard">
+        <table>
+            <thead>
+            <tr>
+                <th style="width:120px">状态</th>
+                <th>名称</th>
+                <th style="width:210px">推流密钥</th>
+                <th style="width:76px" class="hide-sm">观众</th>
+                <th style="width:250px">地址</th>
+                <th style="width:150px"></th>
+            </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+        </table>
+        <div class="empty" id="empty" hidden>
+            <strong>还没有直播间</strong>
+            在上面填个名字，点「创建」即可。
+        </div>
+    </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+    const API = '';
+
+    const els = {
+        tbody: document.getElementById('tbody'),
+        empty: document.getElementById('empty'),
+        summary: document.getElementById('summary'),
+        healthDot: document.getElementById('healthDot'),
+        healthText: document.getElementById('healthText'),
+        newName: document.getElementById('newName'),
+        newKey: document.getElementById('newKey'),
+        createBtn: document.getElementById('createBtn'),
+        createError: document.getElementById('createError'),
+        refreshBtn: document.getElementById('refreshBtn'),
+        refreshHint: document.getElementById('refreshHint'),
+        toast: document.getElementById('toast')
+    };
+
+    let rooms = [];
+    /** 正在编辑 / 待确认删除的房间 ID，编辑期间暂停自动刷新，避免把输入框刷掉 */
+    let editingId = null;
+    let deletingId = null;
+    let pollTimer = null;
+    let toastTimer = null;
+
+    init();
+
+    function init() {
+        els.refreshBtn.addEventListener('click', () => load({ manual: true }));
+        els.createBtn.addEventListener('click', createRoom);
+        els.newName.addEventListener('keydown', (e) => { if (e.key === 'Enter') createRoom(); });
+        els.newKey.addEventListener('keydown', (e) => { if (e.key === 'Enter') createRoom(); });
+
+        els.tbody.addEventListener('click', onTableClick);
+        els.tbody.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.target.dataset.role === 'nameInput') saveEdit(e.target.dataset.roomId);
+            if (e.key === 'Escape' && e.target.dataset.role === 'nameInput') { cancelEdit(); }
+        });
+
+        // 支持从其它页面深链接直达某一行编辑：/console.html?edit={roomId}
+        const deepLink = new URLSearchParams(location.search).get('edit');
+        if (deepLink) {
+            editingId = deepLink;
+        }
+        load();
+        pollTimer = setInterval(() => {
+            if (editingId === null && deletingId === null) {
+                load();
+            }
+        }, 3000);
+        window.addEventListener('unload', () => clearInterval(pollTimer));
+        checkHealth();
+        setInterval(checkHealth, 5000);
+    }
+
+    // -----------------------------------------------------------------------
+    // 数据加载
+    // -----------------------------------------------------------------------
+
+    async function load(options = {}) {
+        try {
+            const response = await fetch(API + '/api/rooms', { cache: 'no-store' });
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+            const data = await response.json();
+            rooms = data.rooms || [];
+            els.refreshHint.textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+            render();
+            if (options.manual) {
+                toast('已刷新');
+            }
+        } catch (err) {
+            els.summary.textContent = '读取失败';
+            els.refreshHint.textContent = '无法连接服务';
+            toast('读取房间失败：' + (err.message || err), true);
+        }
+    }
+
+    async function checkHealth() {
+        try {
+            const response = await fetch(API + '/health', { cache: 'no-store' });
+            const data = await response.json();
+            const ok = response.ok && data.status === 'UP';
+            els.healthDot.className = 'dot ' + (ok ? 'ok' : 'bad');
+            els.healthText.textContent = ok ? '服务正常' : '服务异常';
+        } catch (err) {
+            els.healthDot.className = 'dot bad';
+            els.healthText.textContent = '服务不可达';
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 渲染
+    // -----------------------------------------------------------------------
+
+    function render() {
+        const liveCount = rooms.filter((room) => room.online).length;
+        els.summary.textContent = rooms.length === 0
+            ? '暂无房间'
+            : `共 ${rooms.length} 个直播间 · ${liveCount} 个直播中`;
+
+        els.empty.hidden = rooms.length > 0;
+
+        els.tbody.innerHTML = rooms.map((room) => row(room)).join('');
+    }
+
+    function row(room) {
+        const editing = editingId === room.roomId;
+        const deleting = deletingId === room.roomId;
+
+        const state = room.online
+            ? `<span class="state live"><i class="dot ok"></i>直播中<span class="uptime">${formatUptime(room.uptimeMs)}</span></span>`
+            : `<span class="state idle"><i class="dot"></i>离线</span>`;
+
+        const nameCell = editing
+            ? `<input class="name-input" data-role="nameInput" data-room-id="${room.roomId}"
+                      value="${escapeAttr(room.name)}" maxlength="64"/>`
+            : `<span class="name">${escapeHtml(room.name)}</span>`;
+
+        const keyCell = editing
+            ? `<input class="key-input" data-role="keyInput" data-room-id="${room.roomId}"
+                      value="${escapeAttr(room.streamKey)}"
+                      ${room.online ? 'disabled title="直播中不能改密钥"' : ''}/>`
+            : `<span class="key">${escapeHtml(room.streamKey)}</span>`;
+
+        let actionCell;
+        if (deleting) {
+            actionCell = `<span class="hint" style="margin-right:4px">确认删除？</span>
+                <button class="danger mini" data-action="confirmDelete" data-room-id="${room.roomId}">删除</button>
+                <button class="ghost mini" data-action="cancelDelete">取消</button>`;
+        } else if (editing) {
+            actionCell = `<button class="primary mini" data-action="save" data-room-id="${room.roomId}">保存</button>
+                <button class="ghost mini" data-action="cancel">取消</button>`;
+        } else {
+            actionCell = `<button class="ghost mini" data-action="edit" data-room-id="${room.roomId}">编辑</button>
+                <button class="danger mini" data-action="delete" data-room-id="${room.roomId}">删除</button>`;
+        }
+
+        return `<tr class="${editing ? 'row-editing' : ''}${deleting ? 'row-deleting' : ''}">
+            <td>${state}</td>
+            <td>${nameCell}</td>
+            <td>${keyCell}</td>
+            <td class="hide-sm">${room.online ? room.viewerCount : '—'}</td>
+            <td>
+                <div class="links">
+                    <button class="ghost mini" data-action="copy" data-copy="${escapeAttr(room.flvUrl)}" data-label="FLV">FLV</button>
+                    <button class="ghost mini" data-action="copy" data-copy="${escapeAttr(room.hlsUrl)}" data-label="HLS">HLS</button>
+                    <button class="ghost mini" data-action="copy" data-copy="${escapeAttr(room.rtmpUrl)}" data-label="RTMP">RTMP</button>
+                    <a class="nav" style="padding:3px 8px;font-size:12px;border:1px solid var(--border)"
+                       href="/player.html?key=${encodeURIComponent(room.streamKey)}" target="_blank" rel="noopener">播放</a>
+                </div>
+            </td>
+            <td><div class="actions">${actionCell}</div></td>
+        </tr>`;
+    }
+
+    function formatUptime(ms) {
+        if (!ms || ms <= 0) {
+            return '';
+        }
+        const total = Math.floor(ms / 1000);
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = total % 60;
+        return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+    }
+
+    // -----------------------------------------------------------------------
+    // 交互
+    // -----------------------------------------------------------------------
+
+    function onTableClick(event) {
+        const button = event.target.closest('button[data-action]');
+        if (!button) {
+            return;
+        }
+        const action = button.dataset.action;
+        const roomId = button.dataset.roomId || (button.closest('tr').querySelector('[data-room-id]') || {}).dataset?.roomId;
+
+        switch (action) {
+            case 'copy':
+                copyText(button.dataset.copy, button.dataset.label);
+                break;
+            case 'edit':
+                editingId = roomId;
+                deletingId = null;
+                render();
+                const input = els.tbody.querySelector('[data-role="nameInput"]');
+                if (input) {
+                    input.focus();
+                    input.select();
+                }
+                break;
+            case 'cancel':
+                cancelEdit();
+                break;
+            case 'save':
+                saveEdit(roomId);
+                break;
+            case 'delete':
+                deletingId = roomId;
+                editingId = null;
+                render();
+                break;
+            case 'cancelDelete':
+                deletingId = null;
+                render();
+                break;
+            case 'confirmDelete':
+                removeRoom(roomId);
+                break;
+            default:
+                break;
+        }
+    }
+
+    function cancelEdit() {
+        editingId = null;
+        render();
+    }
+
+    async function createRoom() {
+        const name = els.newName.value.trim();
+        const streamKey = els.newKey.value.trim();
+        els.createError.hidden = true;
+        els.createBtn.disabled = true;
+        els.createBtn.textContent = '创建中…';
+
+        try {
+            const body = {};
+            if (name) {
+                body.name = name;
+            }
+            if (streamKey) {
+                body.streamKey = streamKey;
+            }
+            const response = await fetch(API + '/api/rooms', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const data = await readJson(response);
+            if (!response.ok) {
+                throw new Error(errorText(data, response));
+            }
+            els.newName.value = '';
+            els.newKey.value = '';
+            toast('已创建：' + data.name + '（' + data.streamKey + '）');
+            await load();
+        } catch (err) {
+            els.createError.hidden = false;
+            els.createError.textContent = '创建失败：' + (err.message || err);
+        } finally {
+            els.createBtn.disabled = false;
+            els.createBtn.textContent = '创建';
+        }
+    }
+
+    async function saveEdit(roomId) {
+        const row = els.tbody.querySelector(`tr [data-room-id="${roomId}"]`)?.closest('tr');
+        const nameInput = row && row.querySelector('[data-role="nameInput"]');
+        const keyInput = row && row.querySelector('[data-role="keyInput"]');
+        if (!nameInput) {
+            return;
+        }
+
+        const room = rooms.find((item) => item.roomId === roomId);
+        const body = {};
+        if (nameInput.value.trim() && nameInput.value.trim() !== room.name) {
+            body.name = nameInput.value.trim();
+        }
+        if (keyInput && !keyInput.disabled && keyInput.value.trim() && keyInput.value.trim() !== room.streamKey) {
+            body.streamKey = keyInput.value.trim();
+        }
+        if (Object.keys(body).length === 0) {
+            editingId = null;
+            render();
+            return;
+        }
+
+        try {
+            const response = await fetch(API + '/api/rooms/' + encodeURIComponent(roomId), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const data = await readJson(response);
+            if (!response.ok) {
+                throw new Error(errorText(data, response));
+            }
+            editingId = null;
+            toast('已保存');
+            await load();
+        } catch (err) {
+            toast('保存失败：' + (err.message || err), true);
+        }
+    }
+
+    async function removeRoom(roomId) {
+        const room = rooms.find((item) => item.roomId === roomId);
+        try {
+            const response = await fetch(API + '/api/rooms/' + encodeURIComponent(roomId), { method: 'DELETE' });
+            const data = await readJson(response);
+            if (!response.ok) {
+                throw new Error(errorText(data, response));
+            }
+            deletingId = null;
+            toast('已删除：' + (room ? room.name : roomId));
+            await load();
+        } catch (err) {
+            toast('删除失败：' + (err.message || err), true);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 工具
+    // -----------------------------------------------------------------------
+
+    async function readJson(response) {
+        try {
+            return await response.json();
+        } catch (ignored) {
+            return null;
+        }
+    }
+
+    function errorText(data, response) {
+        if (data && data.message) {
+            return data.message;
+        }
+        if (data && data.error) {
+            return typeof data.error === 'string' ? data.error : JSON.stringify(data.error);
+        }
+        return 'HTTP ' + response.status;
+    }
+
+    async function copyText(text, label) {
+        if (!text) {
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (err) {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            document.body.appendChild(textarea);
+            textarea.select();
+            document.execCommand('copy');
+            textarea.remove();
+        }
+        toast('已复制 ' + (label || '') + ' 地址');
+    }
+
+    function toast(message, isError) {
+        els.toast.textContent = message;
+        els.toast.className = 'toast show' + (isError ? ' error' : '');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+            els.toast.className = 'toast' + (isError ? ' error' : '');
+        }, 2200);
+    }
+
+    function pad(value) {
+        return String(value).padStart(2, '0');
+    }
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function escapeAttr(value) {
+        return escapeHtml(value).replace(/'/g, '&#39;');
+    }
+</script>
+</body>
+</html>
