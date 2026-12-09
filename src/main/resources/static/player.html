@@ -219,30 +219,61 @@
         setHint('正在播放 ' + url + '（HLS 延迟通常 6~15 秒）');
     }
 
+    /**
+     * 房间列表一律用 DOM API 构建，不拼 HTML 字符串。
+     *
+     * room.name 来自 POST/PUT /api/rooms 的入参，服务端接口是开放的，任何人（局域网内）
+     * 都能写进 <img src=x onerror=...> 这种东西；拼 innerHTML 就是存储型 XSS。
+     * 用 createElement + textContent 从根上避免转义漏项。
+     */
+    function showPlaceholder(tbody, text, isError) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 4;
+        td.className = isError ? 'hint err' : 'hint';
+        td.textContent = text;
+        tr.appendChild(td);
+        tbody.replaceChildren(tr);
+    }
+
     async function loadRooms() {
         const tbody = document.getElementById('rooms');
         try {
-            const res = await fetch('/api/rooms');
+            const res = await fetch('/api/rooms', { cache: 'no-store' });
             const data = await res.json();
             if (!data.rooms || data.rooms.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="4" class="hint">还没有直播间，先调用 POST /api/rooms 创建一个</td></tr>';
+                showPlaceholder(tbody, '还没有直播间，先调用 POST /api/rooms 创建一个', false);
                 return;
             }
-            tbody.innerHTML = data.rooms.map(room => `
-                <tr data-key="${room.streamKey}" style="cursor:pointer">
-                    <td>${room.name}</td>
-                    <td><code>${room.streamKey}</code></td>
-                    <td>${room.online ? '🟢 在线' : '⚪ 离线'}</td>
-                    <td>${room.viewerCount}</td>
-                </tr>`).join('');
-            tbody.querySelectorAll('tr[data-key]').forEach(tr => {
+            const rows = data.rooms.map(room => {
+                const tr = document.createElement('tr');
+                tr.style.cursor = 'pointer';
+                tr.dataset.key = room.streamKey == null ? '' : String(room.streamKey);
+
+                const nameCell = document.createElement('td');
+                nameCell.textContent = room.name == null ? '' : String(room.name);
+
+                const keyCell = document.createElement('td');
+                const code = document.createElement('code');
+                code.textContent = tr.dataset.key;
+                keyCell.appendChild(code);
+
+                const stateCell = document.createElement('td');
+                stateCell.textContent = room.online ? '🟢 在线' : '⚪ 离线';
+
+                const viewerCell = document.createElement('td');
+                viewerCell.textContent = Number.isFinite(room.viewerCount) ? String(room.viewerCount) : '0';
+
+                tr.append(nameCell, keyCell, stateCell, viewerCell);
                 tr.onclick = () => {
                     keyInput.value = tr.dataset.key;
                     setHint('已填入 stream_key：' + tr.dataset.key);
                 };
+                return tr;
             });
+            tbody.replaceChildren(...rows);
         } catch (err) {
-            tbody.innerHTML = `<tr><td colspan="4" class="hint err">加载失败：${err.message}</td></tr>`;
+            showPlaceholder(tbody, '加载失败：' + (err && err.message ? err.message : err), true);
         }
     }
 
