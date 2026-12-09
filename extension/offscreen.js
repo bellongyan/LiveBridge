@@ -5,9 +5,11 @@
  * 而是在同一个文档里按 tabId 维护多个会话，每个会话各有自己的：
  *   采集流 → <video> → canvas → VideoEncoder → 独立 WebSocket
  *
- * 链路：tabCapture → MediaStream → <video> → canvas（定时重绘）
+ * 链路（视频）：tabCapture → MediaStream → <video> → canvas（定时重绘）
  *       → VideoFrame（自造时间戳） → VideoEncoder(H.264/AVC)
  *       → EncodedVideoChunk → 组 FLV tag → WebSocket
+ * 链路（音频，可选）：同一个 MediaStream 的音轨 → MediaStreamTrackProcessor
+ *       → AudioData → AudioEncoder(AAC-LC) → FlvAudioTag → 同一个 WebSocket
  *
  * 关键点：
  *  1. VideoEncoder 必须配 avc: { format: 'avc' }（长度前缀），FLV 不吃起始码；
@@ -16,12 +18,20 @@
  *  4. **必须定时出帧**：tabCapture 是「画面变化才出帧」的，
  *     页面静止时一帧都没有（实测断供 30 秒），HLS 会因为拿不到关键帧而切不出片子。
  *     所以用 canvas 按固定帧率重绘 + 自己造时间戳。
+ *  5. 音频不是"顺带"的：AAC 序列头（0xAF 0x00 + ASC）必须先于裸帧发出，
+ *     否则服务端（LiveStream.onAudio）只当普通音频透传、HLS 里没有音频。
  */
 
 const TAG_AUDIO = 8;
 const TAG_VIDEO = 9;
 const KEYFRAME_INTERVAL_MS = 2000;
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
+
+/** FLV 里的 AAC 编码 id（SoundFormat=10），codec 字符串对应 AAC-LC。 */
+const AUDIO_CODEC = 'mp4a.40.2';
+const AUDIO_BITRATE = 128_000;
+const AUDIO_FALLBACK_SAMPLE_RATE = 48_000;
+const AUDIO_FALLBACK_CHANNELS = 2;
 
 /** tabId（字符串）→ 会话对象。同一个 offscreen 文档里可以同时跑多路。 */
 const sessions = new Map();
@@ -111,6 +121,9 @@ async function start(options) {
     canvas: null,
     context: null,
     videoEncoder: null,
+    audioEncoder: null,
+    audioReader: null,
+    audio: null,
     audioContext: null,
     pumpTimer: null,
     startedAt: Date.now(),
@@ -121,7 +134,12 @@ async function start(options) {
     lastPingAt: 0,
     baseTimestamp: null,
     stopping: false,
-    stats: { frames: 0, keyframes: 0, bytes: 0, kbps: 0, since: performance.now(), width: target.width, height: target.height }
+    /** 非致命问题（例如音频编码不被支持），随状态一起上抛给 popup 展示。 */
+    warning: null,
+    stats: {
+      frames: 0, keyframes: 0, audioFrames: 0, audio: false,
+      bytes: 0, kbps: 0, since: performance.now(), width: target.width, height: target.height
+    }
   };
 
   const encoder = new VideoEncoder({
@@ -141,9 +159,19 @@ async function start(options) {
   encoder.configure(videoConfig);
   session.videoEncoder = encoder;
 
-  // 采集音频会让标签页本地静音，接回扬声器
-  if (stream.getAudioTracks().length > 0) {
+  // 采集音频会让标签页本地静音，先把声音接回扬声器；再接音频编码链路
+  const audioTrack = stream.getAudioTracks()[0];
+  if (audioTrack) {
     session.audioContext = restoreLocalAudio(stream);
+    try {
+      session.audio = await startAudio(session, audioTrack);
+      session.stats.audio = true;
+      console.info('[LiveBridge] 音频推流已启用', options.streamKey, session.audio);
+    } catch (err) {
+      // 绝不静默降级：用户勾了"采集声音"却推出去没声音，是最难排查的一类问题
+      session.warning = '标签页声音未能推流（已降级为纯视频）：' + (err.message || err);
+      console.warn('[LiveBridge] 音频推流不可用，降级为纯视频', err);
+    }
   }
 
   sessions.set(tabId, session);
@@ -195,6 +223,97 @@ function restoreLocalAudio(stream) {
   } catch (err) {
     console.warn('[LiveBridge] 恢复本地声音失败', err);
     return null;
+  }
+}
+
+/**
+ * 建立音频编码链路：音轨 → AudioData → AudioEncoder(AAC-LC) → FLV 音频 tag。
+ *
+ * <p>服务端 {@code LiveStream.onAudio} 只认 AAC（SoundFormat=10），且必须收到
+ * 「0xAF 0x00 + AudioSpecificConfig」才会给 HLS 挂上音频轨，所以这里的输出格式不能改。
+ *
+ * <p>任何一步不支持都抛错，由调用方降级为纯视频并提示用户——不允许静默失败。
+ */
+async function startAudio(session, audioTrack) {
+  if (typeof AudioEncoder === 'undefined') {
+    throw new Error('当前浏览器不支持 AudioEncoder（WebCodecs 音频编码）');
+  }
+  if (typeof MediaStreamTrackProcessor === 'undefined') {
+    throw new Error('当前浏览器不支持 MediaStreamTrackProcessor');
+  }
+
+  const settings = audioTrack.getSettings();
+  const config = {
+    codec: AUDIO_CODEC,
+    sampleRate: settings.sampleRate || AUDIO_FALLBACK_SAMPLE_RATE,
+    numberOfChannels: settings.channelCount || AUDIO_FALLBACK_CHANNELS,
+    bitrate: AUDIO_BITRATE
+  };
+
+  let supported = false;
+  try {
+    const probe = await AudioEncoder.isConfigSupported(config);
+    supported = !!probe.supported;
+  } catch (err) {
+    throw new Error('AAC 编码探测失败：' + (err.message || err));
+  }
+  if (!supported) {
+    throw new Error('编码器不支持 AAC-LC（' + config.sampleRate + 'Hz/'
+      + config.numberOfChannels + '声道），只有 Opus 的环境无法封装进 FLV');
+  }
+
+  const encoder = new AudioEncoder({
+    output: (chunk, meta) => {
+      // AAC 序列头只在第一帧（或编码参数变化）时给一次，必须在裸帧之前
+      if (meta && meta.decoderConfig && meta.decoderConfig.description) {
+        sendAudioConfig(session, meta.decoderConfig.description);
+      }
+      sendAudioChunk(session, chunk);
+    },
+    error: (err) => failSession(session, '音频编码失败：' + (err.message || err))
+  });
+  encoder.configure(config);
+
+  const processor = new MediaStreamTrackProcessor({ track: audioTrack });
+  const reader = processor.readable.getReader();
+  session.audioEncoder = encoder;
+  session.audioReader = reader;
+
+  // 独立读取循环：音频节奏与视频的定时出帧无关，不能塞进同一个 setInterval
+  pumpAudio(session, reader).catch((err) => {
+    if (!session.stopping) {
+      console.warn('[LiveBridge] 音频采集循环退出', err);
+    }
+  });
+
+  return { sampleRate: config.sampleRate, channels: config.numberOfChannels };
+}
+
+/** 音频读取循环：AudioData → 编码。队列积压时丢帧，宁可断几毫秒也不堆内存。 */
+async function pumpAudio(session, reader) {
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) {
+      return;
+    }
+    if (!value) {
+      continue;
+    }
+    const encoder = session.audioEncoder;
+    if (session.stopping || !encoder || encoder.state !== 'configured' || encoder.encodeQueueSize > 6) {
+      value.close();
+      if (session.stopping) {
+        return;
+      }
+      continue;
+    }
+    try {
+      encoder.encode(value);
+    } catch (err) {
+      console.warn('[LiveBridge] 音频编码异常', err);
+    } finally {
+      value.close();
+    }
   }
 }
 
@@ -351,7 +470,8 @@ function sendFrame(session, type, timestampMs, body) {
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     return;
   }
-  // 网络跟不上就丢帧，别让 bufferedAmount 无限增长
+  // 网络跟不上就丢视频帧，别让 bufferedAmount 无限增长。
+  // 音频不在这里丢：码率只有 128kbps，而且丢掉 AAC 序列头会让整路流永远没有声音。
   if (ws.bufferedAmount > MAX_BUFFERED_BYTES && type === TAG_VIDEO) {
     return;
   }
@@ -362,6 +482,20 @@ function sendFrame(session, type, timestampMs, body) {
   frame.set(body, 9);
   ws.send(frame);
   session.stats.bytes += frame.length;
+}
+
+/**
+ * WebCodecs 给的是微秒，FLV / 服务端要毫秒。
+ *
+ * <p>tabCapture 的时间戳可能是浏览器启动以来的绝对值（实测遇到过 9.9 天），
+ * 不减掉首帧基准，FLV 时间戳会离谱、HLS 的 90kHz PTS 直接溢出 33 位。
+ * 音视频共用同一份基准，两路时间轴才不会错开。
+ */
+function resolveTimestampMs(session, timestampUs) {
+  if (session.baseTimestamp === null) {
+    session.baseTimestamp = timestampUs;
+  }
+  return Math.max(0, (timestampUs - session.baseTimestamp) / 1000);
 }
 
 /** AVC sequence header：17 00 + avcC */
@@ -387,10 +521,7 @@ function sendVideoChunk(session, chunk) {
 
   // tabCapture 的帧时间戳可能是浏览器启动以来的绝对值（实测遇到过 9.9 天），
   // 不减掉首帧基准的话，FLV 时间戳会离谱、HLS 的 90kHz PTS 直接溢出 33 位
-  if (session.baseTimestamp === null) {
-    session.baseTimestamp = chunk.timestamp;
-  }
-  const timestampMs = Math.max(0, (chunk.timestamp - session.baseTimestamp) / 1000);
+  const timestampMs = resolveTimestampMs(session, chunk.timestamp);
 
   sendFrame(session, TAG_VIDEO, timestampMs, body);
   session.lastFrameAt = performance.now();
@@ -398,6 +529,39 @@ function sendVideoChunk(session, chunk) {
   if (chunk.type === 'key') {
     session.stats.keyframes++;
   }
+}
+
+// ---------------------------------------------------------------------------
+// 音频封装
+// ---------------------------------------------------------------------------
+
+/**
+ * AAC 序列头：AF 00 + AudioSpecificConfig。
+ *
+ * <p>0xAF = SoundFormat 10(AAC) + SoundRate 3(44/48kHz) + SoundSize 1(16bit) + SoundType 1(stereo)，
+ * 与 OBS / ffmpeg 推 AAC 时用的字节完全一致。服务端靠 packetType=0 识别序列头并喂给 HLS。
+ */
+function sendAudioConfig(session, description) {
+  const config = new Uint8Array(description);
+  const body = new Uint8Array(2 + config.length);
+  body[0] = 0xAF;
+  body[1] = 0x00; // AACPacketType = sequence header
+  body.set(config, 2);
+  sendFrame(session, TAG_AUDIO, 0, body);
+}
+
+/** AAC 裸帧：AF 01 + 裸 AAC 帧（不含 ADTS 头，AAC-LC 由序列头描述）。 */
+function sendAudioChunk(session, chunk) {
+  const data = new Uint8Array(chunk.byteLength);
+  chunk.copyTo(data);
+
+  const body = new Uint8Array(2 + data.length);
+  body[0] = 0xAF;
+  body[1] = 0x01; // AACPacketType = raw
+  body.set(data, 2);
+
+  sendFrame(session, TAG_AUDIO, resolveTimestampMs(session, chunk.timestamp), body);
+  session.stats.audioFrames++;
 }
 
 // ---------------------------------------------------------------------------
@@ -509,7 +673,9 @@ function sendStatus(session, state, error) {
     startedAt: session.startedAt,
     pageTitle: session.pageTitle,
     stats: { ...session.stats },
-    error
+    error,
+    // 非致命问题（音频编码不支持等）：不中断推流，但必须让用户看到
+    warning: session.warning || null
   }).catch(() => {});
 }
 
@@ -562,6 +728,23 @@ async function stopSession(session, alreadyReported) {
   }
 
   try {
+    if (session.audioReader) {
+      await session.audioReader.cancel();
+    }
+  } catch (ignored) {
+    // 读取循环可能已经自行退出
+  }
+
+  try {
+    if (session.audioEncoder && session.audioEncoder.state !== 'closed') {
+      await session.audioEncoder.flush();
+      session.audioEncoder.close();
+    }
+  } catch (ignored) {
+    // 已关闭
+  }
+
+  try {
     if (session.ws && session.ws.readyState === WebSocket.OPEN) {
       session.ws.close(1000, 'stop');
     }
@@ -580,6 +763,9 @@ async function stopSession(session, alreadyReported) {
   session.canvas = null;
   session.context = null;
   session.videoEncoder = null;
+  session.audioEncoder = null;
+  session.audioReader = null;
+  session.audio = null;
   session.ws = null;
   session.stream = null;
   session.audioContext = null;

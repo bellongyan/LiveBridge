@@ -60,10 +60,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           tabId: item.tabId,
           streamKey: item.streamKey,
           pageTitle: '',
-          startedAt: item.startedAt,
-          stats: null,
-          error: null
-        });
+        startedAt: item.startedAt,
+        stats: null,
+        error: null,
+        warning: null
+      });
       }
     }
     await setBadge();
@@ -108,7 +109,8 @@ async function start(options) {
     pageTitle: options.pageTitle || '',
     startedAt: Date.now(),
     stats: null,
-    error: null
+    error: null,
+    warning: null
   });
   await setBadge();
   return { ok: true };
@@ -152,6 +154,7 @@ function describe(tabId) {
     startedAt: mine ? mine.startedAt : 0,
     stats: mine ? mine.stats : null,
     error: mine ? mine.error : null,
+    warning: mine ? (mine.warning || null) : null,
     total: sessions.size,
     others: [...sessions.values()]
       .filter((session) => session.tabId !== key)
@@ -188,6 +191,7 @@ function handleStatus(message) {
   if (message.state === 'live') {
     session.stats = message.stats || null;
     session.error = null;
+    session.warning = message.warning || null;
     if (message.streamKey) {
       session.streamKey = message.streamKey;
     }

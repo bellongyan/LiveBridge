@@ -230,6 +230,9 @@ function render(state) {
 
   if (state.error) {
     showNotice(state.error, true);
+  } else if (live && state.warning) {
+    // 推流正常但降级了（例如音频编码不被支持）——必须让用户看见
+    showNotice(state.warning, false);
   }
 }
 

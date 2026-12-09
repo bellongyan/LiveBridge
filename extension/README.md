@@ -4,9 +4,11 @@
 Chrome 与 Edge 同为 Chromium 内核，**同一份代码、同一个目录**都能直接加载。
 
 ```
-tabCapture → MediaStream → MediaStreamTrackProcessor → VideoFrame
-     → VideoEncoder(H.264 / avc) → EncodedVideoChunk
-     → 组 FLV video tag → WebSocket → ws://host:8080/ws/publish/{stream_key}
+视频：tabCapture → MediaStream → <video> → canvas → VideoFrame
+     → VideoEncoder(H.264 / avc) → EncodedVideoChunk → FLV video tag
+音频：同一 MediaStream 的音轨 → MediaStreamTrackProcessor → AudioData
+     → AudioEncoder(AAC-LC) → FLV audio tag（AF 00 / AF 01）
+两者 → 同一个 WebSocket → ws://host:8080/ws/publish/{stream_key}
 ```
 
 ---
@@ -157,17 +159,26 @@ ctx.createMediaStreamSource(stream).connect(ctx.destination);
 
 ---
 
-## 音频是实验性的
+## 音频
 
-服务端只认 **AAC**，不转码。浏览器扩展里音频要过两关：
+服务端只认 **AAC**（SoundFormat=10），不转码。扩展里音频走两关：
 
-1. `AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', ... })` 是否支持（Chromium 各版本不一）；
-2. 部分浏览器只能出 Opus，而 Opus 无法封进 FLV / MPEG-TS。
+1. `AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate, numberOfChannels, bitrate })`
+   是否支持。Chromium 各版本对 AAC 编码的支持不一样，且**只能出 Opus 的环境无法封进 FLV**；
+2. 采样率/声道数以 `track.getSettings()` 为准，不能写死。
 
-所以**默认关闭音频**。当前版本（v1.0.0）只做了视频链路，音频开关保留给后续扩展：
-真要加，就按 `docs/INGEST.md` 第 4.7 节接 `AudioEncoder`，输出 `AF 00 + ASC` 序列头与 `AF 01 + 裸帧`。
+两关都过了才会真正推音频：编码器输出 `metadata.decoderConfig.description`（ASC）时先发
+`AF 00 + ASC` 序列头，之后每个裸帧发 `AF 01 + 裸帧`。服务端靠 `packetType=0` 识别序列头并挂到 HLS。
 
-> 如果你只是直播 PPT、网页操作演示，纯视频完全够用。
+任一关不过就**降级为纯视频**，并把原因显示在 popup 上（不是静默失败）：
+
+```
+标签页声音未能推流（已降级为纯视频）：编码器不支持 AAC-LC（48000Hz/2声道），只有 Opus 的环境无法封装进 FLV
+```
+
+字节格式详见 [推流接入文档](../docs/INGEST.md) 第 4.7 节。
+
+> 静态页面演示、PPT 讲解这类场景纯视频就够；要有人声（会议、视频网站）才需要勾选。
 
 ---
 
@@ -224,6 +235,9 @@ ctx.createMediaStreamSource(stream).connect(ctx.destination);
 
 - ✅ 扩展产出的**字节布局**（9 字节头 + FLV tag）已用等价的 Node 脚本打到真实服务验证：
   147 个视频 tag 全部通过服务端校验，HLS 正常生成。
+- ⚠️ **音频链路**（`AudioEncoder` → `AF 00` 序列头 / `AF 01` 裸帧）已实现，字节格式与服务端
+  `LiveStream.onAudio` 对齐，但尚未在真实浏览器里跑过 `ffprobe` 验证。首次使用请按
+  [推流接入文档](../docs/INGEST.md) 第 6 节确认流里有 audio track。
 - ✅ **多路会话逻辑**用桩环境实际驱动 `offscreen.js` 验证（14 项）：两个 tabId 各建一套
   编码器/WebSocket、重复启动被拒、停一路另一路继续出帧、全部停止后清空。
 - ✅ **状态表**用桩环境驱动 `background.js` 验证（13 项）：徽标 `LIVE`/`2` 切换、

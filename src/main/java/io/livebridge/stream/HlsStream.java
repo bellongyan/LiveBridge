@@ -69,6 +69,16 @@ public final class HlsStream {
         this.aacConfig = aacConfig;
     }
 
+    /** 当前已解析的音频序列头；未收到 AAC 序列头时为 {@code null}。 */
+    public AacConfig aacConfig() {
+        return aacConfig;
+    }
+
+    /** 当前已解析的视频序列头；未收到 AVC 序列头时为 {@code null}。 */
+    public AvcConfig avcConfig() {
+        return avcConfig;
+    }
+
     /**
      * 写入一个视频帧。
      *
