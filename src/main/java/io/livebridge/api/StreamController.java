@@ -72,6 +72,9 @@ public class StreamController {
 
     /**
      * HLS 播放列表：{@code http://localhost:8080/hls/{stream_key}.m3u8}
+     *
+     * <p>跨域头统一由 {@code WebConfig} 的 {@link org.springframework.web.cors.reactive.CorsWebFilter} 加，
+     * 这里再手动设一次会让响应出现两组 {@code Access-Control-*}（带 Origin 时部分浏览器判为非法）。
      */
     @GetMapping("/hls/{streamKey}.m3u8")
     public ResponseEntity<String> playlist(@PathVariable String streamKey) {
@@ -79,7 +82,6 @@ public class StreamController {
         return ResponseEntity.ok()
                 .contentType(HLS_PLAYLIST)
                 .cacheControl(CacheControl.noCache())
-                .header("Access-Control-Allow-Origin", "*")
                 .body(hls.playlist());
     }
 
@@ -105,7 +107,6 @@ public class StreamController {
         return ResponseEntity.ok()
                 .contentType(MPEG_TS)
                 .cacheControl(CacheControl.maxAge(30, TimeUnit.SECONDS).cachePublic())
-                .header("Access-Control-Allow-Origin", "*")
                 .body(data);
     }
 
