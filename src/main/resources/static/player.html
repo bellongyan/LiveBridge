@@ -12,13 +12,21 @@
     -->
     <script src="vendor/flv.min.js"></script>
     <script>
+        // 本地副本缺失时异步回落 CDN。用 Promise 暴露"就绪"状态，
+        // 否则用户在这个几百毫秒的窗口里点"播放"会看到"未加载成功"——其实脚本马上就到。
+        window.flvJsReady = Promise.resolve();
         if (typeof flvjs === 'undefined') {
-            const fallback = document.createElement('script');
-            fallback.src = 'https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js';
-            fallback.integrity =
-                'sha384-5de135b0a74a72cbaf4992a74078ae04f80ce60a9344b5ca87f2147b56e09134d07302ce89dde5f2dabeb8944a7b9cd0';
-            fallback.crossOrigin = 'anonymous';
-            document.head.appendChild(fallback);
+            window.flvJsReady = new Promise((resolve) => {
+                const fallback = document.createElement('script');
+                fallback.src = 'https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js';
+                fallback.integrity =
+                    'sha384-5de135b0a74a72cbaf4992a74078ae04f80ce60a9344b5ca87f2147b56e09134d07302ce89dde5f2dabeb8944a7b9cd0';
+                fallback.crossOrigin = 'anonymous';
+                // 成功或失败都放行，由 playFlv 里的守卫决定提示什么
+                fallback.onload = resolve;
+                fallback.onerror = resolve;
+                document.head.appendChild(fallback);
+            });
         }
     </script>
     <style>
@@ -187,9 +195,14 @@
         document.getElementById('stBuf').textContent = '-';
     }
 
-    function playFlv() {
+    async function playFlv() {
         const key = keyInput.value.trim();
         if (!key) { setHint('请先填写 stream_key', true); return; }
+        // 本地副本缺失时脚本是异步回落 CDN 的，先等它一下，别让用户误以为坏了
+        if (typeof flvjs === 'undefined' && window.flvJsReady) {
+            setHint('flv.js 正在加载，请稍候…');
+            await window.flvJsReady;
+        }
         if (typeof flvjs === 'undefined') {
             setHint('flv.js 未加载成功：本地 vendor/flv.min.js 缺失或无法访问，CDN 回落也失败了。', true);
             return;
