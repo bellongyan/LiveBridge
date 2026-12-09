@@ -14,9 +14,12 @@
             <encoder class="net.logstash.logback.encoder.LogstashEncoder">
                 <timeZone>Asia/Shanghai</timeZone>
                 <customFields>{"app":"${appName}"}</customFields>
-                <includeMdcKeyName>streamKey</includeMdcKeyName>
-                <includeMdcKeyName>roomId</includeMdcKeyName>
-                <includeMdcKeyName>traceId</includeMdcKeyName>
+                <!--
+                  这里**不**声明 includeMdcKeyName：代码从未向 MDC 写入任何键，
+                  声明了只会让 JSON 里多出三个永远为空的字段。
+                  streamKey / roomId / traceId 目前以 key=value 形式写在 msg 文本里（见文件头说明），
+                  日志平台照样能检索到。真要做成独立字段，需要把 ScopedValue 桥接到 MDC 并逐处埋点。
+                -->
                 <includeContext>false</includeContext>
                 <fieldNames>
                     <timestamp>@timestamp</timestamp>
