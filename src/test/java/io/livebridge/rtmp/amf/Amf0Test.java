@@ -9,6 +9,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** AMF0 编解码往返测试。 */
@@ -63,5 +64,36 @@ class Amf0Test {
     void 空对象编码可被解析() {
         byte[] encoded = Amf0.encode(new LinkedHashMap<String, Object>());
         assertTrue(Amf0.decode(encoded).isEmpty() || Amf0.decode(encoded).get(0) instanceof Map<?, ?>);
+    }
+
+    @Test
+    void 超大StrictArray长度被拒绝而非预分配内存() {
+        // 0x0A = TYPE_STRICT_ARRAY，后面 4 字节 count = 0x7FFFFFFF
+        byte[] malicious = {0x0A, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> Amf0.decode(malicious));
+        assertTrue(ex.getMessage().contains("Strict Array"));
+    }
+
+    @Test
+    void 负数StrictArray长度被拒绝() {
+        byte[] malicious = {0x0A, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF};
+        assertThrows(IllegalStateException.class, () -> Amf0.decode(malicious));
+    }
+
+    @Test
+    void 合法StrictArray正常解析() {
+        byte[] encoded = Amf0.encode(List.of(1.0, 2.0, 3.0));
+        List<Object> values = Amf0.decode(encoded);
+        assertEquals(List.of(1.0, 2.0, 3.0), values.get(0));
+    }
+
+    @Test
+    void count大于实际元素时按可读数据截断() {
+        // count 声明 5 个元素，实际只有 1 个 number，不应越界抛异常
+        byte[] data = {0x0A, 0x00, 0x00, 0x00, 0x05,
+                Amf0.TYPE_NUMBER, 0x3F, (byte) 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        List<Object> values = Amf0.decode(data);
+        List<?> array = assertInstanceOf(List.class, values.get(0));
+        assertTrue(array.size() <= 1);
     }
 }

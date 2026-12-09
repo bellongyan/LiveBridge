@@ -28,6 +28,15 @@ public final class Amf0 {
     public static final byte TYPE_DATE = 0x0B;
     public static final byte TYPE_LONG_STRING = 0x0C;
 
+    /**
+     * Strict Array 元素个数上限。
+     *
+     * <p>RTMP 命令交互（connect / createStream / publish / play）里不存在大数组，报文中的 count
+     * 完全由对端控制，不能直接当作集合初始容量——否则一个 {@code 0x0A + 0x7FFFFFFF} 报文就能
+     * 触发巨量预分配，抛出的是 {@link OutOfMemoryError}，而调用方只 catch Exception，等于远程 DoS。
+     */
+    private static final int MAX_STRICT_ARRAY = 1024;
+
     private Amf0() {
     }
 
@@ -78,7 +87,12 @@ public final class Amf0 {
                 }
                 case TYPE_STRICT_ARRAY -> {
                     int count = readInt();
-                    List<Object> list = new ArrayList<>(Math.max(0, count));
+                    if (count < 0 || count > MAX_STRICT_ARRAY) {
+                        throw new IllegalStateException("AMF0 Strict Array 长度非法: " + count);
+                    }
+                    // 容量按剩余可读字节数封顶，避免 count 与实际数据量不匹配时的浪费
+                    int capacity = Math.min(count, Math.max(0, limit - pos) / 2);
+                    List<Object> list = new ArrayList<>(capacity);
                     for (int i = 0; i < count && hasRemaining(); i++) {
                         list.add(readValue());
                     }
@@ -142,7 +156,8 @@ public final class Amf0 {
         }
 
         private String readUtf8(int length) {
-            if (length < 0 || pos + length > limit) {
+            // 用 limit - pos 比较，避免 pos + length 在 length 接近 Integer.MAX_VALUE 时溢出
+            if (length < 0 || length > limit - pos) {
                 throw new IllegalStateException("AMF0 字符串长度非法: " + length);
             }
             String value = new String(data, pos, length, StandardCharsets.UTF_8);
