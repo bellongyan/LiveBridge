@@ -17,7 +17,9 @@ cp.txt
 Thumbs.db
 
 # 文档类文件（不随代码提交）
-docs/
+docs/*
+# 例外：推流接入协议是扩展 / 自研客户端的对接依据，代码里会引用它，必须随仓库走
+!docs/INGEST.md
 
 # WorkBuddy 工作区数据
 .workbuddy/
