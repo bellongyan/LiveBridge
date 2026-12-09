@@ -4,8 +4,23 @@
     <meta charset="UTF-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <title>LiveBridge 播放测试</title>
-    <!-- flv.js 通过 CDN 加载；离线环境可下载到本地后改成相对路径 -->
-    <script src="https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js"></script>
+    <!--
+      flv.js 优先使用本地副本 static/vendor/flv.min.js：
+      局域网 / 离线环境不再白屏，也不从公网 CDN 拉第三方脚本（不需要额外的 SRI 信任链）。
+      只有本地副本缺失（例如打包漏了 vendor 目录）时才回落到 CDN，
+      且回落标签带 integrity + crossorigin，防止被中间人替换。
+    -->
+    <script src="vendor/flv.min.js"></script>
+    <script>
+        if (typeof flvjs === 'undefined') {
+            const fallback = document.createElement('script');
+            fallback.src = 'https://cdn.jsdelivr.net/npm/flv.js@1.6.2/dist/flv.min.js';
+            fallback.integrity =
+                'sha384-5de135b0a74a72cbaf4992a74078ae04f80ce60a9344b5ca87f2147b56e09134d07302ce89dde5f2dabeb8944a7b9cd0';
+            fallback.crossOrigin = 'anonymous';
+            document.head.appendChild(fallback);
+        }
+    </script>
     <style>
         :root {
             --bg: #f6f7f9;
@@ -176,7 +191,7 @@
         const key = keyInput.value.trim();
         if (!key) { setHint('请先填写 stream_key', true); return; }
         if (typeof flvjs === 'undefined') {
-            setHint('flv.js 未加载成功（可能无外网）。请下载 flv.min.js 放到本地后修改页面引用。', true);
+            setHint('flv.js 未加载成功：本地 vendor/flv.min.js 缺失或无法访问，CDN 回落也失败了。', true);
             return;
         }
         stop();
