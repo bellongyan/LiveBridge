@@ -179,7 +179,16 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
                 if (item == null) {
                     break;
                 }
-                downstream.onNext(BUFFER_FACTORY.wrap(item));
+                try {
+                    downstream.onNext(BUFFER_FACTORY.wrap(item));
+                } catch (Throwable t) {
+                    // 下游写失败（对端断网、连接已关闭等）：只废弃这一个订阅，
+                    // 绝不能让异常顺着 push 冒泡回推流线程，否则一个观众写失败会把推流端踢下线，
+                    // 而且 wip 不释放、subscriber 残留在集合里造成泄漏。
+                    log.warn("【FLV】下游写入异常，断开该订阅 streamKey={}", streamKey, t);
+                    cancel();
+                    return;
+                }
             }
             if (signalComplete) {
                 synchronized (this) {
@@ -189,7 +198,12 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
                     completedSignalled = true;
                 }
                 log.debug("【FLV】推流结束，关闭订阅 streamKey={}", streamKey);
-                downstream.onComplete();
+                try {
+                    downstream.onComplete();
+                } catch (Throwable t) {
+                    // 同样不能把下游异常带回到 stopPublish 的调用方（推流线程）
+                    log.warn("【FLV】下游 onComplete 异常 streamKey={}", streamKey, t);
+                }
                 return;
             }
             missed = wipRelease(missed);

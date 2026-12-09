@@ -307,7 +307,14 @@ public final class LiveStream {
             return;
         }
         for (FlvSubscriber subscriber : subscribers) {
-            subscriber.offer(tag, keyframe);
+            try {
+                subscriber.offer(tag, keyframe);
+            } catch (RuntimeException ex) {
+                // 单个订阅者出错不能打断对其余观众的分发
+                log.warn("【FLV】分发失败，移除订阅者 streamKey={}", streamKey, ex);
+                subscribers.remove(subscriber);
+                subscriber.cancel();
+            }
         }
     }
 
