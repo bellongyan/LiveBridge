@@ -39,6 +39,7 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
     private boolean started;
     private boolean completed;
     private boolean completedSignalled;
+    private boolean errorSignalled;
     private boolean cancelled;
     private long droppedFrames;
     private long droppedBytes;
@@ -129,7 +130,9 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
     @Override
     public void request(long n) {
         if (n <= 0) {
-            cancel();
+            // Reactive Streams 规范 3.9：request(n<=0) 必须通过 onError(IllegalArgumentException)
+            // 通知下游。静默 cancel 会把上游（或框架）的 bug 掩盖掉。
+            signalError(new IllegalArgumentException("请求数量必须为正: " + n));
             return;
         }
         synchronized (this) {
@@ -137,6 +140,27 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
             requested = total < 0 ? Long.MAX_VALUE : total;
         }
         drain();
+    }
+
+    /**
+     * 只向下游发一次终止信号，随后清理订阅。
+     *
+     * <p>与 {@code completedSignalled} 同理：{@code onError} 只能触发一次，
+     * 已经终止（完成 / 取消 / 报错过）的订阅直接忽略。
+     */
+    private void signalError(Throwable error) {
+        synchronized (this) {
+            if (cancelled || errorSignalled || completedSignalled) {
+                return;
+            }
+            errorSignalled = true;
+        }
+        try {
+            downstream.onError(error);
+        } catch (Throwable t) {
+            log.debug("【FLV】下游 onError 抛出异常 streamKey={}", streamKey, t);
+        }
+        cancel();
     }
 
     @Override

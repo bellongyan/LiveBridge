@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.lang.management.ManagementFactory;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -49,13 +50,16 @@ public class HealthController {
         rtmp.put("port", properties.rtmp().port());
         rtmp.put("app", properties.rtmp().appName());
 
+        // 只取一次快照：每调用一次 all() 都会 List.copyOf 一份全量集合，
+        // 健康检查会被频繁轮询，没必要为四个指标各拷一遍
+        List<LiveStream> all = List.copyOf(streamRegistry.all());
         Map<String, Object> streams = new LinkedHashMap<>();
         streams.put("publishing", streamRegistry.publishingCount());
-        streams.put("tracked", streamRegistry.size());
-        streams.put("flvViewers", streamRegistry.all().stream().mapToInt(LiveStream::viewerCount).sum());
-        streams.put("videoFrames", streamRegistry.all().stream().mapToLong(LiveStream::videoFrames).sum());
-        streams.put("audioFrames", streamRegistry.all().stream().mapToLong(LiveStream::audioFrames).sum());
-        streams.put("bytesIn", streamRegistry.all().stream().mapToLong(LiveStream::bytesIn).sum());
+        streams.put("tracked", all.size());
+        streams.put("flvViewers", all.stream().mapToInt(LiveStream::viewerCount).sum());
+        streams.put("videoFrames", all.stream().mapToLong(LiveStream::videoFrames).sum());
+        streams.put("audioFrames", all.stream().mapToLong(LiveStream::audioFrames).sum());
+        streams.put("bytesIn", all.stream().mapToLong(LiveStream::bytesIn).sum());
 
         Map<String, Object> components = new LinkedHashMap<>();
         components.put("rtmp", rtmp);

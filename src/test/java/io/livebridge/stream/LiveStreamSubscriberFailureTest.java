@@ -10,9 +10,12 @@ import java.io.ByteArrayOutputStream;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -74,8 +77,52 @@ class LiveStreamSubscriberFailureTest {
         assertTrue(healthyReceived.size() >= 3, "正常观众应收到初始数据 + 两帧，实际 " + healthyReceived.size());
     }
 
-    private static Subscriber<DataBuffer> collectingSubscriber(List<DataBuffer> sink) {
-        return new Subscriber<>() {
+    /**
+     * m1：Reactive Streams 规范 3.9 —— {@code request(n<=0)} 必须通过 {@code onError} 通知下游，
+     * 而不是静默取消；且 onError 只能触发一次。
+     */
+    @Test
+    void 非正数请求通过onError上报且只上报一次() {
+        LiveStream stream = new LiveStream("request-key", properties());
+        assertTrue(stream.startPublish(() -> { }));
+
+        AtomicInteger errors = new AtomicInteger();
+        AtomicReference<Throwable> lastError = new AtomicReference<>();
+        AtomicReference<Subscription> subscription = new AtomicReference<>();
+
+        stream.flvPublisher().subscribe(new Subscriber<>() {
+            @Override
+            public void onSubscribe(Subscription s) {
+                subscription.set(s); // 先不请求，避免初始数据立刻写出
+            }
+
+            @Override
+            public void onNext(DataBuffer buffer) {
+            }
+
+            @Override
+            public void onError(Throwable t) {
+                errors.incrementAndGet();
+                lastError.set(t);
+            }
+
+            @Override
+            public void onComplete() {
+            }
+        });
+
+        assertNotNull(subscription.get());
+        assertDoesNotThrow(() -> subscription.get().request(0));
+        assertInstanceOf(IllegalArgumentException.class, lastError.get());
+        assertEquals(1, errors.get());
+        assertEquals(0, stream.viewerCount(), "报错后订阅应从流上移除");
+
+        // 再次用非正数请求：已终止的订阅不应重复 onError
+        subscription.get().request(-1);
+        assertEquals(1, errors.get(), "onError 只允许触发一次");
+    }
+
+    private static Subscriber<DataBuffer> collectingSubscriber(List<DataBuffer> sink) {        return new Subscriber<>() {
             @Override
             public void onSubscribe(Subscription s) {
                 s.request(Long.MAX_VALUE);
