@@ -1,5 +1,6 @@
 package io.livebridge.rtmp;
 
+import io.livebridge.api.error.ApiException;
 import io.livebridge.config.LiveBridgeProperties;
 import io.livebridge.domain.Room;
 import io.livebridge.rtmp.amf.Amf0;
@@ -181,7 +182,17 @@ public class RtmpSessionHandler extends SimpleChannelInboundHandler<RtmpMessage>
                 ctx.close();
                 return;
             }
-            room = roomService.ensureRoomForStream(name);
+            try {
+                room = roomService.ensureRoomForStream(name);
+            } catch (ApiException ex) {
+                // 非法 key（长度/字符集越界）：不能让它进 URL、房间名和日志
+                log.warn("【RTMP】拒绝非法推流密钥 streamKey={} remote={} reason={}",
+                        name, remote, ex.getMessage());
+                RtmpWriter.sendOnStatus(ctx, PUBLISH_STREAM_ID, "error", "NetStream.Publish.BadName",
+                        ex.getMessage());
+                ctx.close();
+                return;
+            }
         }
 
         LiveStream stream = streamRegistry.getOrCreate(name);

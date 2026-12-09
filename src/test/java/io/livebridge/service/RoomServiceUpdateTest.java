@@ -84,4 +84,36 @@ class RoomServiceUpdateTest {
         Room updated = service.update(created.roomId(), longName, null);
         assertEquals(64, updated.name().length());
     }
+
+    // ------------------------------------------------------------------
+    // m5：自动建房也要校验 stream_key
+    // ------------------------------------------------------------------
+
+    @Test
+    void 自动建房拒绝过短的密钥() {
+        ApiException error = assertThrows(ApiException.class, () -> service.ensureRoomForStream("ab"));
+        assertEquals("INVALID_STREAM_KEY", error.code());
+        assertEquals(0, service.size(), "非法 key 不应建出房间");
+    }
+
+    @Test
+    void 自动建房拒绝非法字符与超长密钥() {
+        assertEquals("INVALID_STREAM_KEY",
+                assertThrows(ApiException.class, () -> service.ensureRoomForStream("a b!")).code());
+        assertEquals("INVALID_STREAM_KEY",
+                assertThrows(ApiException.class, () -> service.ensureRoomForStream("a".repeat(65))).code());
+        assertEquals("INVALID_STREAM_KEY",
+                assertThrows(ApiException.class, () -> service.ensureRoomForStream(null)).code());
+        assertEquals(0, service.size());
+    }
+
+    @Test
+    void 自动建房房间名截断到64字符且合法密钥可复用() {
+        String key = "k".repeat(64);
+        Room auto = service.ensureRoomForStream(key);
+        assertEquals(64, auto.name().length(), "auto- 前缀 + 64 字符 key 必须截断");
+        assertTrue(auto.autoCreated());
+        assertSame(auto, service.ensureRoomForStream(key), "同一 key 再次推流应返回同一个房间");
+        assertEquals(1, service.size());
+    }
 }

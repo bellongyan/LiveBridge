@@ -1,5 +1,6 @@
 package io.livebridge.api.ws;
 
+import io.livebridge.api.error.ApiException;
 import io.livebridge.config.LiveBridgeProperties;
 import io.livebridge.domain.Room;
 import io.livebridge.service.RoomService;
@@ -77,7 +78,13 @@ public class WebSocketIngestHandler implements WebSocketHandler {
                 log.warn("【WS】未注册的 stream_key streamKey={}", streamKey);
                 return session.close(CloseStatus.POLICY_VIOLATION.withReason("stream_key 未注册"));
             }
-            room = roomService.ensureRoomForStream(streamKey);
+            try {
+                room = roomService.ensureRoomForStream(streamKey);
+            } catch (ApiException ex) {
+                // 非法 key（长度/字符集越界）直接拒绝，避免它进 URL、房间名和日志
+                log.warn("【WS】拒绝非法 stream_key streamKey={} reason={}", streamKey, ex.getMessage());
+                return session.close(CloseStatus.POLICY_VIOLATION.withReason("stream_key 非法"));
+            }
         }
 
         LiveStream stream = streamRegistry.getOrCreate(streamKey);

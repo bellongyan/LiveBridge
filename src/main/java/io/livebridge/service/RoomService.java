@@ -85,13 +85,26 @@ public class RoomService {
      *
      * <p>与 {@link #create} 共用同一把锁：否则「检查 key 不存在 → 插入」与手工建房的
      * 同名插入之间存在窗口，两张索引会短暂/长期不一致。
+     *
+     * <p>同样要过 {@link #STREAM_KEY_PATTERN} 校验：这条路径的 key 完全来自 RTMP/WS 对端，
+     * 不校验的话任意长度、任意字符的 key 都会进 URL、进房间名、进日志。
+     *
+     * @throws ApiException {@code INVALID_STREAM_KEY} key 不合法
      */
     public synchronized Room ensureRoomForStream(String streamKey) {
+        if (streamKey == null || !STREAM_KEY_PATTERN.matcher(streamKey).matches()) {
+            throw ApiException.badRequest("INVALID_STREAM_KEY",
+                    "stream_key 只能包含字母、数字、下划线和连字符，长度 4~64");
+        }
         Room existing = roomsByStreamKey.get(streamKey);
         if (existing != null) {
             return existing;
         }
-        Room created = new Room(newRoomId(), "auto-" + streamKey, streamKey, Instant.now(), true);
+        String roomName = "auto-" + streamKey;
+        if (roomName.length() > 64) {
+            roomName = roomName.substring(0, 64);
+        }
+        Room created = new Room(newRoomId(), roomName, streamKey, Instant.now(), true);
         roomsById.put(created.roomId(), created);
         roomsByStreamKey.put(streamKey, created);
         log.info("【房间】推流端自动创建 roomId={} streamKey={}", created.roomId(), streamKey);
