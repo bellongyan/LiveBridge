@@ -27,7 +27,8 @@ class LiveStreamSubscriberFailureTest {
                 new LiveBridgeProperties.Flv(4 * 1024 * 1024, 8 * 1024 * 1024),
                 // 关掉 HLS，避免与本用例关注点无关的切片逻辑
                 new LiveBridgeProperties.Hls(false, 4000, 6, 12),
-                new LiveBridgeProperties.Dlna(true, 3000, ""));
+                new LiveBridgeProperties.Dlna(true, 3000, ""),
+                new LiveBridgeProperties.Rooms(600_000, 30_000));
     }
 
     @Test

@@ -15,7 +15,8 @@ public record LiveBridgeProperties(
         @DefaultValue Http http,
         @DefaultValue Flv flv,
         @DefaultValue Hls hls,
-        @DefaultValue Dlna dlna) {
+        @DefaultValue Dlna dlna,
+        @DefaultValue Rooms rooms) {
 
     /** RTMP 推流接入配置。 */
     public record Rtmp(
@@ -51,5 +52,16 @@ public record LiveBridgeProperties(
             @DefaultValue("true") boolean enabled,
             @DefaultValue("3000") long scanTimeoutMs,
             @DefaultValue("") String publicBaseUrl) {
+    }
+
+    /**
+     * 房间生命周期配置。
+     *
+     * <p>只作用于「推流端自动创建」的房间：默认接受未知 stream_key 时，任何人推一次流就会留下
+     * 一个房间 + 一个流对象，不回收的话内存只增不减。
+     */
+    public record Rooms(
+            @DefaultValue("600000") long autoRemoveIdleMs,
+            @DefaultValue("30000") long reapIntervalMs) {
     }
 }

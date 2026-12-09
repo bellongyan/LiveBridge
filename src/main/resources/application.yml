@@ -58,6 +58,13 @@ livebridge:
     # 内存中保留的切片上限（超出后淘汰最旧的切片）
     segment-max-count: 12
 
+  rooms:
+    # 推流端自动创建的房间，在推流结束后的空闲多久被回收（毫秒）；0 表示关闭回收。
+    # 只回收自动建房的房间，手工创建的房间不会被动删除。
+    auto-remove-idle-ms: 600000
+    # 回收扫描间隔（毫秒）
+    reap-interval-ms: 30000
+
   dlna:
     # DLNA 投屏（SSDP 发现 + UPnP AVTransport 推送）
     enabled: true

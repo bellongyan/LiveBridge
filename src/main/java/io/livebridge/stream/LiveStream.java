@@ -49,6 +49,8 @@ public final class LiveStream {
 
     private volatile boolean publishing;
     private volatile long publishStartedAt;
+    /** 最近一次推流结束的时间；用于判定「这个流已经彻底闲置」，供自动房间回收使用。 */
+    private volatile long publishEndedAt;
     private volatile HlsStream hls;
     /** 踢掉推流方的钩子（由 RTMP 层注入，避免流媒体层直接依赖 Netty）。 */
     private volatile Runnable publisherDisconnect;
@@ -90,6 +92,7 @@ public final class LiveStream {
         this.publisherDisconnect = disconnectHook;
         this.publishing = true;
         this.publishStartedAt = System.currentTimeMillis();
+        this.publishEndedAt = 0;
         this.gopCache.clear();
         this.gopCacheBytes = 0;
         this.scriptTag = null;
@@ -114,6 +117,7 @@ public final class LiveStream {
         publisherDisconnect = null;
         long durationMs = publishStartedAt > 0 ? System.currentTimeMillis() - publishStartedAt : 0;
         publishStartedAt = 0;
+        publishEndedAt = System.currentTimeMillis();
         HlsStream current = hls;
         if (current != null) {
             current.end();
@@ -122,6 +126,15 @@ public final class LiveStream {
             subscriber.complete();
         }
         subscribers.clear();
+        // 释放会话级缓存：GOP 缓存最大 8MB，元数据/序列头虽然小但也没有跨会话的意义，
+        // 下次推流开始时都会重新填充。不清理的话，「推一次就再也不推」的未知 key 会长期占住内存。
+        gopCache.clear();
+        gopCacheBytes = 0;
+        scriptTag = null;
+        videoConfigTag = null;
+        audioConfigTag = null;
+        // hls 故意保留：segment-max-count 已经给了硬上限，停流后还能用它回看最后几片；
+        // 真正回收发生在房间被删除时（StreamRegistry.remove）。
         log.info("【直播】推流结束 streamKey={} 时长={}ms 视频帧={} 音频帧={} 接收={}KB",
                 streamKey, durationMs, videoFrames.get(), audioFrames.get(), bytesIn.get() / 1024);
     }
@@ -140,6 +153,14 @@ public final class LiveStream {
 
     public long publishStartedAt() {
         return publishStartedAt;
+    }
+
+    /**
+     * 最近一次推流结束的时间戳（{@code System.currentTimeMillis()}），从未推流过返回 0。
+     * 供自动房间回收判断空闲时长使用。
+     */
+    public long publishEndedAt() {
+        return publishEndedAt;
     }
 
     public long uptimeMs() {
