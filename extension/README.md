@@ -242,6 +242,9 @@ ctx.createMediaStreamSource(stream).connect(ctx.destination);
   编码器/WebSocket、重复启动被拒、停一路另一路继续出帧、全部停止后清空。
 - ✅ **状态表**用桩环境驱动 `background.js` 验证（13 项）：徽标 `LIVE`/`2` 切换、
   房间占用互斥、按 tabId 查询、空闲后才关闭 offscreen 文档。
+- ✅ **错误留存**（`extension/test/background.test.mjs`，4 项）：`state='error'` 后会话虽被删除，
+  popup 仍能在 60s 内读到具体原因，超时自动失效；正常停止不产生错误；`warning`（音频降级）随会话保留。
+  跑法：`node --test extension/test/background.test.mjs`。
 - ✅ 服务端同时接两路流实测：`win01` / `win02` 双在线，切片 4.0s 稳定，日志 0 告警。
 - ✅ JS 语法、manifest 合法性校验通过。
 - ⚠️ 未在真实浏览器里跑过完整点击流程（本机无头浏览器无法交互授权 tabCapture），

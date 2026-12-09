@@ -11,8 +11,18 @@
 const OFFSCREEN_URL = 'offscreen.html';
 const OFFSCREEN_REASONS = ['USER_MEDIA'];
 
-/** tabId（字符串）→ { tabId, streamKey, pageTitle, startedAt, stats, error } */
+/** tabId（字符串）→ { tabId, streamKey, pageTitle, startedAt, stats, error, warning } */
 const sessions = new Map();
+
+/**
+ * tabId（字符串）→ { message, at }，用于会话结束后的错误提示。
+ *
+ * <p>为什么不能只把 error 塞进 sessions：出错时 offscreen 上报 state='error'，这里紧接着
+ * `sessions.delete(tabId)`，popup 下一轮 getState 拿到的就是 null，错误信息永远显示不出来。
+ * 所以错误单独存一份，带 TTL，过了时间自动失效。
+ */
+const lastErrors = new Map();
+const ERROR_TTL_MS = 60_000;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // 发给 offscreen 的消息不在这里处理，避免回环
@@ -112,6 +122,8 @@ async function start(options) {
     error: null,
     warning: null
   });
+  // 新会话开始时清掉上一次的残留错误
+  lastErrors.delete(tabId);
   await setBadge();
   return { ok: true };
 }
@@ -153,7 +165,8 @@ function describe(tabId) {
     streamKey: mine ? mine.streamKey : null,
     startedAt: mine ? mine.startedAt : 0,
     stats: mine ? mine.stats : null,
-    error: mine ? mine.error : null,
+    // 会话还在时以它自身的 error 为准；已经结束则取 TTL 内的最后一次错误
+    error: mine ? mine.error : recentError(key),
     warning: mine ? (mine.warning || null) : null,
     total: sessions.size,
     others: [...sessions.values()]
@@ -166,6 +179,22 @@ function describe(tabId) {
   };
 }
 
+/** 取 tabId 在 TTL 内的最后一条错误；过期即清理。 */
+function recentError(tabId) {
+  if (!tabId) {
+    return null;
+  }
+  const entry = lastErrors.get(tabId);
+  if (!entry) {
+    return null;
+  }
+  if (Date.now() - entry.at >= ERROR_TTL_MS) {
+    lastErrors.delete(tabId);
+    return null;
+  }
+  return entry.message;
+}
+
 function handleStatus(message) {
   const tabId = message.tabId == null ? null : String(message.tabId);
   if (tabId === null) {
@@ -173,7 +202,7 @@ function handleStatus(message) {
   }
   const session = sessions.get(tabId);
   if (!session) {
-    // 可能是 SW 被回收后重建，收到心跳就补登记
+    // 可能是 SW 被回收后重建，收到心跳就补登记；出错的场景直接留一条可展示的错误
     if (message.state === 'live') {
       sessions.set(tabId, {
         tabId,
@@ -181,9 +210,13 @@ function handleStatus(message) {
         pageTitle: message.pageTitle || '',
         startedAt: message.startedAt || Date.now(),
         stats: message.stats || null,
-        error: null
+        error: null,
+        warning: message.warning || null
       });
+      lastErrors.delete(tabId);
       setBadge();
+    } else if (message.state === 'error') {
+      lastErrors.set(tabId, { message: message.error || '未知错误', at: Date.now() });
     }
     return;
   }
@@ -192,13 +225,15 @@ function handleStatus(message) {
     session.stats = message.stats || null;
     session.error = null;
     session.warning = message.warning || null;
+    lastErrors.delete(tabId);
     if (message.streamKey) {
       session.streamKey = message.streamKey;
     }
   } else if (message.state === 'stopped') {
     sessions.delete(tabId);
   } else if (message.state === 'error') {
-    session.error = message.error || '未知错误';
+    // 关键：会话马上要被删掉，错误必须另存，否则 popup 永远读不到
+    lastErrors.set(tabId, { message: message.error || '未知错误', at: Date.now() });
     sessions.delete(tabId);
   }
   setBadge();
