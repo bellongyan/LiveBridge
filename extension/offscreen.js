@@ -127,12 +127,17 @@ async function start(options) {
     audioContext: null,
     pumpTimer: null,
     startedAt: Date.now(),
+    // 音视频共用的时间原点，创建后不再改动（startPump 里也不重置），
+    // 否则音频先起来时会对齐到一个随后被改掉的原点上
     clockOrigin: performance.now(),
     fps,
     lastKeyframeAt: -Infinity,
     lastFrameAt: 0,
     lastPingAt: 0,
-    baseTimestamp: null,
+    /** 整条流的首帧时间（视频时钟毫秒），用于把流归零。 */
+    streamBaseMs: null,
+    /** 音频时钟与视频时钟的固定偏移（微秒），首次读到音频帧时钉住。 */
+    audioClockOffsetUs: null,
     stopping: false,
     /** 非致命问题（例如音频编码不被支持），随状态一起上抛给 popup 展示。 */
     warning: null,
@@ -307,6 +312,10 @@ async function pumpAudio(session, reader) {
       }
       continue;
     }
+    // 第一帧到达时把音频时钟钉到视频时钟上（见 audioClockMs）。
+    // 必须在这里做：只有这一刻同时知道「音频时间戳」和「它到达时的 performance.now()」，
+    // 等编码器吐出来再算就晚了一整个编码延迟。
+    audioClockMs(session, value.timestamp, performance.now());
     try {
       encoder.encode(value);
     } catch (err) {
@@ -406,7 +415,8 @@ async function startPump(session, videoTrack, target, fps) {
   session.video = video;
   session.canvas = canvas;
   session.context = context;
-  session.clockOrigin = performance.now();
+  // 注意：这里**不**重置 session.clockOrigin。音频有可能比视频先出帧，
+  // 一旦重置，音频那条已经对齐到旧原点的时钟就整体错位了。原点只在创建会话时定一次。
 
   try {
     await video.play();
@@ -485,17 +495,47 @@ function sendFrame(session, type, timestampMs, body) {
 }
 
 /**
- * WebCodecs 给的是微秒，FLV / 服务端要毫秒。
+ * 把「视频时钟上的绝对毫秒」换算成「相对整条流首帧的毫秒」。
  *
  * <p>tabCapture 的时间戳可能是浏览器启动以来的绝对值（实测遇到过 9.9 天），
  * 不减掉首帧基准，FLV 时间戳会离谱、HLS 的 90kHz PTS 直接溢出 33 位。
  * 音视频共用同一份基准，两路时间轴才不会错开。
  */
-function resolveTimestampMs(session, timestampUs) {
-  if (session.baseTimestamp === null) {
-    session.baseTimestamp = timestampUs;
+function streamTimestampMs(session, clockMs) {
+  if (session.streamBaseMs === null) {
+    session.streamBaseMs = clockMs;
   }
-  return Math.max(0, (timestampUs - session.baseTimestamp) / 1000);
+  return Math.max(0, clockMs - session.streamBaseMs);
+}
+
+/**
+ * 把音频时间戳换算到视频时钟（一次性钉住偏移，之后逐帧线性换算）。
+ *
+ * <p><b>为什么必须对齐</b>：两路时间戳来自两个完全不同的时钟——
+ * <ul>
+ *   <li>视频：`VideoFrame.timestamp = (performance.now() - clockOrigin)`，是我们自己造的、从 0 起步；</li>
+ *   <li>音频：`AudioData.timestamp` 来自采集管线的内部时钟，起点是浏览器/轨道的任意基准
+ *       （可能已经是几十秒甚至几天的绝对值）。</li>
+ * </ul>
+ * 直接混用就是固定的几十秒偏移：播放器先静音很久再突然出声，HLS 也会切出畸形切片。
+ * 这**不是概率问题**：只要两个起点不刚好重合就必然发生。
+ *
+ * <p><b>为什么钉一次而不是每帧用 performance.now()</b>：音频帧常常成批到达，
+ * 同一批里几帧的 perfNow 几乎相同，逐帧打点会把帧间距压成 0；而 AudioData 自带的时间戳
+ * 保留了真实采样间隔。所以只借用一帧的到达时刻求出偏移，之后每帧仍用原始时间戳换算。
+ *
+ * <p>残余误差只剩「音频管线延迟 − 视频绘制延迟」，量级几十毫秒，低于人耳可感知阈值（~150ms）。
+ *
+ * @param audioUs      该帧的 AudioData.timestamp（微秒，音频时钟）
+ * @param arrivalNowMs 读到该帧时的 performance.now()（毫秒，与视频同一时钟）
+ * @return 该帧在视频时钟上的绝对毫秒
+ */
+function audioClockMs(session, audioUs, arrivalNowMs) {
+  if (session.audioClockOffsetUs === null) {
+    const videoClockUs = (arrivalNowMs - session.clockOrigin) * 1000;
+    session.audioClockOffsetUs = audioUs - videoClockUs;
+  }
+  return (audioUs - session.audioClockOffsetUs) / 1000;
 }
 
 /** AVC sequence header：17 00 + avcC */
@@ -520,8 +560,9 @@ function sendVideoChunk(session, chunk) {
   body.set(data, 5);
 
   // tabCapture 的帧时间戳可能是浏览器启动以来的绝对值（实测遇到过 9.9 天），
-  // 不减掉首帧基准的话，FLV 时间戳会离谱、HLS 的 90kHz PTS 直接溢出 33 位
-  const timestampMs = resolveTimestampMs(session, chunk.timestamp);
+  // 这里的 chunk.timestamp 已经在我们自造的 video 时钟上（clockOrigin 起算），
+  // 再统一减掉整条流的首帧基准即可
+  const timestampMs = streamTimestampMs(session, chunk.timestamp / 1000);
 
   sendFrame(session, TAG_VIDEO, timestampMs, body);
   session.lastFrameAt = performance.now();
@@ -560,7 +601,10 @@ function sendAudioChunk(session, chunk) {
   body[1] = 0x01; // AACPacketType = raw
   body.set(data, 2);
 
-  sendFrame(session, TAG_AUDIO, resolveTimestampMs(session, chunk.timestamp), body);
+  // 走音频时钟对齐（不是直接减 streamBase）：chunk.timestamp 仍是音频时钟的绝对值。
+  // 偏移在 pumpAudio 首帧就钉好了，这里再传一次 performance.now() 只是兜底，正常用不到。
+  const clockMs = audioClockMs(session, chunk.timestamp, performance.now());
+  sendFrame(session, TAG_AUDIO, streamTimestampMs(session, clockMs), body);
   session.stats.audioFrames++;
 }
 
