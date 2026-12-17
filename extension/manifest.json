@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "LiveBridge 标签页直播",
-  "version": "1.1.0",
-  "description": "把标签页编码成 H.264，通过 WebSocket 推送到 LiveBridge，支持多个标签页同时直播",
+  "version": "1.2.0",
+  "description": "把标签页编码成 H.264，自动发现局域网 LiveBridge 并推送，支持多个标签页同时直播",
   "minimum_chrome_version": "116",
   "permissions": [
     "tabCapture",
@@ -11,8 +11,7 @@
     "storage"
   ],
   "host_permissions": [
-    "http://localhost:8080/*",
-    "http://127.0.0.1:8080/*"
+    "http://*/*"
   ],
   "background": {
     "service_worker": "background.js"

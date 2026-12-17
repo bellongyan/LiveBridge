@@ -20,7 +20,17 @@
 <main>
     <label class="field">
         <span>服务地址</span>
-        <input id="server" type="text" value="http://localhost:8080" spellcheck="false"/>
+        <div class="row">
+            <select id="server"></select>
+            <button id="rescan" class="icon" title="重新扫描局域网">↻</button>
+        </div>
+        <input id="serverManual" type="text" placeholder="http://192.168.1.8:8080" spellcheck="false" hidden/>
+        <em id="scanHint" class="hint"></em>
+    </label>
+
+    <label class="field">
+        <span>服务端口</span>
+        <input id="port" type="number" min="1" max="65535" value="8080" inputmode="numeric" spellcheck="false"/>
     </label>
 
     <label class="field">
@@ -72,6 +82,7 @@
     <span id="hint">H.264 · WebCodecs · WebSocket</span>
 </footer>
 
+<script src="discovery.js"></script>
 <script src="popup.js"></script>
 </body>
 </html>
