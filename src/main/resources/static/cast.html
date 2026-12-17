@@ -243,6 +243,7 @@
         .wire:hover { opacity: 1; stroke-width: 3.2; }
         .wire.active { stroke-dasharray: 9 7; animation: flow 1.1s linear infinite; }
         .wire.stale { stroke: #9ca3af; stroke-dasharray: 4 5; opacity: .6; }
+        .wire.warn { stroke: var(--warn); stroke-dasharray: 4 5; }
 
         @keyframes flow { to { stroke-dashoffset: -16; } }
 
@@ -411,8 +412,11 @@
             const from = document.querySelector(`.port.out[data-key="${CSS.escape(device.streamKey)}"]`);
             const to = document.querySelector(`.port.in[data-udn="${CSS.escape(device.udn)}"]`);
             if (!from || !to) continue;
-            const active = device.online && device.streamOnline;
-            const cls = device.streamOnline ? (active ? 'wire active' : 'wire') : 'wire stale';
+            const healthy = !device.castStatus
+                || device.castStatus === 'PLAYING'
+                || device.castStatus === 'CONNECTING';
+            const active = device.online && device.streamOnline && healthy;
+            const cls = device.streamOnline ? (active ? 'wire active' : (healthy ? 'wire' : 'wire warn')) : 'wire stale';
             parts.push(`<path class="${cls}" data-udn="${esc(device.udn)}"
                               d="${curve(centerOf(from), centerOf(to))}"></path>`);
         }
@@ -472,6 +476,28 @@
             </div>`).join('');
     }
 
+    function castStatusInfo(device) {
+        if (!device.streamOnline) {
+            return { icon: '⚠', warn: true, suffix: '流已断开' };
+        }
+        switch (device.castStatus) {
+            case 'STALLED':
+                return { icon: '⚠', warn: true, suffix: '播放中断，检测中…' };
+            case 'WAITING_DEVICE':
+                return { icon: '⚠', warn: true, suffix: '设备失联，等待重连…' };
+            case 'RECOVERING': {
+                const attempts = device.reconnectAttempts || 0;
+                return { icon: '↻', warn: true, suffix: attempts > 0 ? `正在重连（第 ${attempts} 次）` : '正在重连…' };
+            }
+            case 'FAILED':
+                return { icon: '✕', warn: true, suffix: '重连失败，请手动断开后再投屏' };
+            case 'CONNECTING':
+                return { icon: '⏳', warn: false, suffix: '连接中…' };
+            default:
+                return { icon: '▶', warn: false, suffix: '' };
+        }
+    }
+
     function renderDevices() {
         $('#deviceCount').textContent = state.devices.filter(d => d.online).length;
 
@@ -491,6 +517,7 @@
 
         deviceList.innerHTML = state.devices.map(device => {
             const casting = !!device.streamKey;
+            const status = castStatusInfo(device);
             return `
             <div class="card device ${device.online ? '' : 'offline'} ${casting ? 'casting' : ''}"
                  data-udn="${esc(device.udn)}">
@@ -501,9 +528,9 @@
                     <div class="title">${esc(device.name)}</div>
                     <div class="meta">${esc(device.manufacturer)} · ${esc(device.model)}</div>
                     ${casting
-                        ? `<div class="meta casting ${device.streamOnline ? '' : 'warn'}">${device.streamOnline ? '▶' : '⚠'}
+                        ? `<div class="meta casting ${status.warn ? 'warn' : ''}">${status.icon}
                              ${esc(device.roomName)} · ${esc(device.format.toUpperCase())}
-                             ${device.streamOnline ? '' : '（流已断开）'}</div>`
+                             ${status.suffix ? `（${esc(status.suffix)}）` : ''}</div>`
                         : `<div class="meta">${device.online ? '空闲' : '离线'}</div>`}
                 </div>
                 ${casting ? `<button class="disconnect" data-stop="${esc(device.udn)}">断开</button>` : ''}

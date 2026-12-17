@@ -5,6 +5,7 @@ import io.livebridge.config.LiveBridgeProperties;
 import io.livebridge.domain.Room;
 import io.livebridge.service.RoomService;
 import io.livebridge.service.StreamRegistry;
+import io.livebridge.stream.ConsumptionTracker;
 import io.livebridge.stream.LiveStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,10 +58,16 @@ public class DlnaService {
     private static final int OFFLINE_THRESHOLD = 2;
     /** 离线设备保留时长，超过后从列表移除。 */
     private static final long DEVICE_EXPIRE_MS = 300_000;
+    /** 投屏中断期间重新扫描局域网的最小间隔：电视重连 WiFi 后通常换了 IP，要尽快拿到新地址。 */
+    private static final long RECOVERY_SCAN_INTERVAL_MS = 5_000;
+    /** 设备声称 PLAYING 但没有任何消费时，再等一倍宽限时间，避免把慢启动误判成中断。 */
+    private static final int PLAYING_CONFIRM_FACTOR = 2;
 
     private final LiveBridgeProperties properties;
+    private final LiveBridgeProperties.Recovery recovery;
     private final RoomService roomService;
     private final StreamRegistry streamRegistry;
+    private final ConsumptionTracker consumptionTracker;
     private final ExecutorService virtualExecutor;
     private final SoapClient soapClient;
     private final HttpClient httpClient;
@@ -76,11 +83,14 @@ public class DlnaService {
     public DlnaService(LiveBridgeProperties properties,
                        RoomService roomService,
                        StreamRegistry streamRegistry,
+                       ConsumptionTracker consumptionTracker,
                        ExecutorService virtualThreadExecutor,
                        @Value("${server.port:8080}") int httpPort) {
         this.properties = properties;
+        this.recovery = properties.dlna().recovery();
         this.roomService = roomService;
         this.streamRegistry = streamRegistry;
+        this.consumptionTracker = consumptionTracker;
         this.virtualExecutor = virtualThreadExecutor;
         this.httpPort = httpPort;
         this.httpClient = HttpClient.newBuilder()
@@ -270,26 +280,30 @@ public class DlnaService {
         String mediaUrl = normalizedFormat.equals("flv")
                 ? base + "/live/" + streamKey + ".flv"
                 : base + "/hls/" + streamKey + ".m3u8";
-        String mimeType = normalizedFormat.equals("flv")
-                ? "video/x-flv"
-                : "application/vnd.apple.mpegurl";
 
-        URI controlUrl = entry.description.controlUrl();
+        CastSession session = new CastSession(udn, streamKey, room.roomId(), room.name(),
+                normalizedFormat, mediaUrl, Instant.now());
         try {
-            soapClient.setAvTransportUri(controlUrl, mediaUrl,
-                    DidlLite.videoItem(room.name(), mediaUrl, mimeType));
-            soapClient.play(controlUrl);
+            pushToDevice(entry.description, session);
         } catch (SoapClient.DlnaException ex) {
             log.warn("【DLNA】投屏失败 device={} url={} error={}", entry.description.friendlyName(), mediaUrl, ex.getMessage());
             throw new ApiException(HttpStatus.BAD_GATEWAY, "DLNA_DEVICE_ERROR", ex.getMessage());
         }
 
-        CastSession session = new CastSession(udn, streamKey, room.roomId(), room.name(),
-                normalizedFormat, mediaUrl, Instant.now());
         sessions.put(udn, session);
         log.info("【DLNA】投屏成功 device={} streamKey={} format={} url={}",
                 entry.description.friendlyName(), streamKey, normalizedFormat, mediaUrl);
         return DeviceView.of(entry.description, entry.online, session, true);
+    }
+
+    /** 向设备下发播放地址并开始播放。 */
+    private void pushToDevice(DeviceDescription device, CastSession session) throws SoapClient.DlnaException {
+        String mimeType = "hls".equals(session.format())
+                ? "application/vnd.apple.mpegurl"
+                : "video/x-flv";
+        soapClient.setAvTransportUri(device.controlUrl(), session.mediaUrl(),
+                DidlLite.videoItem(session.roomName(), session.mediaUrl(), mimeType));
+        soapClient.play(device.controlUrl());
     }
 
     /** 断开某台设备的投屏。 */
@@ -310,6 +324,162 @@ public class DlnaService {
         if (session != null) {
             log.info("【DLNA】已断开投屏 device={} streamKey={}", udn, session.streamKey());
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 投屏中断自动恢复
+    // ------------------------------------------------------------------
+
+    /**
+     * 巡检一轮所有投屏会话，供 {@link CastWatchdog} 定时调用。
+     *
+     * <p>判定"中断"的依据是设备是否真的在消费数据，而不是 SOAP 指令有没有返回成功：
+     * 电视掉 WiFi 时 AVTransport 状态可能仍停在 PLAYING，但永远不会再来拉流。
+     */
+    void recoverStalledCasts() {
+        if (!recovery.enabled() || sessions.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (CastSession session : sessions.values()) {
+            try {
+                checkSession(session, now);
+            } catch (RuntimeException ex) {
+                log.warn("【DLNA】投屏巡检异常 device={} streamKey={}", session.udn(), session.streamKey(), ex);
+            }
+        }
+    }
+
+    private void checkSession(CastSession session, long now) {
+        // 巡检期间用户可能已经断开或重新投屏，旧会话不再处理
+        if (sessions.get(session.udn()) != session) {
+            return;
+        }
+        LiveStream stream = streamRegistry.find(session.streamKey()).orElse(null);
+        if (stream == null || !stream.isPublishing()) {
+            // 推流端都断了，重连没有意义；页面会显示「流已断开」
+            return;
+        }
+        DeviceEntry entry = devices.get(session.udn());
+        if (entry == null) {
+            return;
+        }
+
+        if (isConsumed(session, stream, entry, now)) {
+            if (session.status() != CastSession.Status.PLAYING) {
+                log.info("【DLNA】设备恢复消费数据 device={} streamKey={} 状态={}",
+                        entry.description.friendlyName(), session.streamKey(), session.status());
+            }
+            session.onConsumed(now);
+            return;
+        }
+
+        session.onNotConsumed(now);
+        long stalledFor = now - session.stalledSince();
+        if (stalledFor < recovery.consumeTimeoutMs()) {
+            return;
+        }
+        session.onGraceExpired();
+        if (now < session.nextAttemptAt()) {
+            return;
+        }
+        if (recovery.retryMaxAttempts() > 0 && session.attempts() >= recovery.retryMaxAttempts()) {
+            if (session.status() != CastSession.Status.FAILED) {
+                log.warn("【DLNA】自动重连达到上限，停止尝试 device={} streamKey={} 次数={}",
+                        entry.description.friendlyName(), session.streamKey(), session.attempts());
+                session.gaveUp(session.lastError());
+            }
+            return;
+        }
+
+        String transport;
+        try {
+            transport = soapClient.getTransportState(entry.description.controlUrl());
+        } catch (SoapClient.DlnaException ex) {
+            // 设备不可达：大概率是电视正在重连 WiFi，等它回来再恢复
+            log.debug("【DLNA】设备不可达 device={} error={}", entry.description.friendlyName(), ex.getMessage());
+            session.waitingDevice(ex.getMessage(), now + retryBackoff(1));
+            requestDeviceRefresh();
+            return;
+        }
+
+        boolean claimsPlaying = "PLAYING".equalsIgnoreCase(transport)
+                || "TRANSITIONING".equalsIgnoreCase(transport);
+        if (claimsPlaying && stalledFor < recovery.consumeTimeoutMs() * PLAYING_CONFIRM_FACTOR) {
+            // 设备说自己还在播，可能只是慢启动/缓冲，再给一个宽限期
+            session.defer(now + Math.max(1_000, recovery.retryBackoffMs()));
+            return;
+        }
+
+        if (session.status() != CastSession.Status.RECOVERING
+                && session.status() != CastSession.Status.WAITING_DEVICE) {
+            log.info("【DLNA】检测到投屏中断 device={} streamKey={} 状态={} 无消费={}ms",
+                    entry.description.friendlyName(), session.streamKey(), transport, stalledFor);
+        }
+        attemptRecovery(session, entry, now);
+    }
+
+    /** 设备是否还在真实消费这条流：FLV 看设备 IP 对应的连接有没有收到数据，HLS 看最近有没有拉切片。 */
+    private boolean isConsumed(CastSession session, LiveStream stream, DeviceEntry entry, long now) {
+        String deviceIp = entry.description.controlUrl().getHost();
+        if (deviceIp == null || deviceIp.isBlank()) {
+            return false;
+        }
+        if ("hls".equals(session.format())) {
+            return consumptionTracker.isActivelyConsumed(session.streamKey(), deviceIp, now,
+                    recovery.consumeTimeoutMs());
+        }
+        return stream.hasActiveSubscriberFrom(deviceIp, now, recovery.flvActiveWindowMs());
+    }
+
+    /** 重新下发投屏指令。失败按次数退避，成功后回到 CONNECTING 等待设备重新拉流。 */
+    private void attemptRecovery(CastSession session, DeviceEntry entry, long now) {
+        if (sessions.get(session.udn()) != session) {
+            return;
+        }
+        long retryAt = now + retryBackoff(session.attempts() + 1);
+        session.beginRecovery(retryAt);
+        try {
+            // 先 Stop 一次，清掉设备上可能卡住的旧播放状态；设备拒绝也无所谓
+            try {
+                soapClient.stop(entry.description.controlUrl());
+            } catch (SoapClient.DlnaException ignored) {
+                // 没有正在播放的会话时部分设备会返回 701
+            }
+            pushToDevice(entry.description, session);
+            session.recovered();
+            log.info("【DLNA】自动重连成功 device={} streamKey={} 第{}次",
+                    entry.description.friendlyName(), session.streamKey(), session.attempts());
+        } catch (SoapClient.DlnaException ex) {
+            session.recoveryFailed(ex.getMessage(), retryAt);
+            log.warn("【DLNA】自动重连失败 device={} streamKey={} 第{}次 error={}",
+                    entry.description.friendlyName(), session.streamKey(), session.attempts(), ex.getMessage());
+        }
+    }
+
+    /** 投屏中断期间主动刷新设备列表：电视重连 WiFi 后可能换了 IP。 */
+    private void requestDeviceRefresh() {
+        long now = System.currentTimeMillis();
+        if (now - lastScanAttemptAt < RECOVERY_SCAN_INTERVAL_MS) {
+            return;
+        }
+        lastScanAttemptAt = now;
+        virtualExecutor.submit(() -> {
+            synchronized (scanLock) {
+                try {
+                    scanInternal();
+                } catch (RuntimeException ex) {
+                    log.warn("【DLNA】重连期间扫描失败: {}", ex.toString());
+                }
+            }
+        });
+    }
+
+    private long retryBackoff(int attempt) {
+        long base = Math.max(1_000, recovery.retryBackoffMs());
+        long max = Math.max(base, recovery.retryMaxBackoffMs());
+        int shift = Math.min(Math.max(attempt - 1, 0), 10);
+        return Math.min(base << shift, max);
     }
 
     private static String normalizeFormat(String format) {

@@ -51,7 +51,31 @@ public record LiveBridgeProperties(
     public record Dlna(
             @DefaultValue("true") boolean enabled,
             @DefaultValue("3000") long scanTimeoutMs,
-            @DefaultValue("") String publicBaseUrl) {
+            @DefaultValue("") String publicBaseUrl,
+            @DefaultValue Recovery recovery) {
+    }
+
+    /**
+     * 投屏中断自动恢复配置。
+     *
+     * <p>判定依据是「设备是否还在消费数据」：FLV 看设备 IP 对应的订阅者是否还在收帧，
+     * HLS 看设备 IP 最近是否还在拉切片。连续 {@code consumeTimeoutMs} 没有消费，
+     * 且设备可达时，重新下发 SetAVTransportURI + Play。
+     */
+    public record Recovery(
+            @DefaultValue("true") boolean enabled,
+            /** 多久没有消费数据就判定为中断。 */
+            @DefaultValue("15000") long consumeTimeoutMs,
+            /** 巡检间隔。 */
+            @DefaultValue("3000") long checkIntervalMs,
+            /** 首次重连前的等待时间，之后按倍数退避。 */
+            @DefaultValue("5000") long retryBackoffMs,
+            /** 退避上限。 */
+            @DefaultValue("60000") long retryMaxBackoffMs,
+            /** 连续重连失败上限，0 表示不设上限。 */
+            @DefaultValue("0") int retryMaxAttempts,
+            /** FLV 订阅者多久没有真正写出数据，就不再算「正在消费」。 */
+            @DefaultValue("8000") long flvActiveWindowMs) {
     }
 
     /**

@@ -22,8 +22,12 @@ class IdleRoomReaperTest {
                 new LiveBridgeProperties.Http(""),
                 new LiveBridgeProperties.Flv(4 * 1024 * 1024, 8 * 1024 * 1024),
                 new LiveBridgeProperties.Hls(true, 4000, 6, 12),
-                new LiveBridgeProperties.Dlna(true, 3000, ""),
+                new LiveBridgeProperties.Dlna(true, 3000, "", recovery()),
                 new LiveBridgeProperties.Rooms(IDLE_MS, 30_000));
+    }
+
+    private static LiveBridgeProperties.Recovery recovery() {
+        return new LiveBridgeProperties.Recovery(false, 15_000, 3_000, 5_000, 60_000, 0, 8_000);
     }
 
     private final LiveBridgeProperties props = properties();

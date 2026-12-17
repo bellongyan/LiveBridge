@@ -30,6 +30,7 @@ public final class SoapClient {
     private static final String AV_TRANSPORT_TYPE = "urn:schemas-upnp-org:service:AVTransport:1";
     private static final Pattern ERROR_CODE = Pattern.compile("<errorCode>(\\d+)</errorCode>");
     private static final Pattern ERROR_DESCRIPTION = Pattern.compile("<errorDescription>([^<]*)</errorDescription>");
+    private static final Pattern TRANSPORT_STATE = Pattern.compile("<CurrentTransportState>([^<]*)</CurrentTransportState>");
 
     private final HttpClient http;
 
@@ -61,7 +62,21 @@ public final class SoapClient {
         invoke(controlUrl, "Stop", args);
     }
 
-    private void invoke(URI controlUrl, String action, Map<String, String> arguments) throws DlnaException {
+    /**
+     * 查询当前传输状态：PLAYING / PAUSED_PLAYBACK / STOPPED / NO_MEDIA_PRESENT ...
+     *
+     * <p>投屏自动恢复用它区分「设备可达但播放已经停了」与「设备掉线连不上」。
+     * 设备没有返回该字段时返回 {@code null}。
+     */
+    public String getTransportState(URI controlUrl) throws DlnaException {
+        Map<String, String> args = new LinkedHashMap<>();
+        args.put("InstanceID", "0");
+        String body = invoke(controlUrl, "GetTransportInfo", args);
+        Matcher matcher = TRANSPORT_STATE.matcher(body == null ? "" : body);
+        return matcher.find() ? matcher.group(1).trim() : null;
+    }
+
+    private String invoke(URI controlUrl, String action, Map<String, String> arguments) throws DlnaException {
         String body = buildEnvelope(action, arguments);
         HttpRequest request = HttpRequest.newBuilder(controlUrl)
                 .timeout(Duration.ofSeconds(6))
@@ -72,7 +87,7 @@ public final class SoapClient {
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                return;
+                return response.body();
             }
             String errorText = response.body() == null ? "" : response.body();
             Matcher codeMatcher = ERROR_CODE.matcher(errorText);

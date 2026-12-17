@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -83,6 +84,17 @@ class DlnaProtocolTest {
                     + "</UPnPError></detail></s:Fault></s:Body></s:Envelope>").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/xml; charset=\"utf-8\"");
             exchange.sendResponseHeaders(500, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.createContext("/state", exchange -> {
+            byte[] body = ("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+                    + "<u:GetTransportInfoResponse xmlns:u=\"urn:schemas-upnp-org:service:AVTransport:1\">"
+                    + "<CurrentTransportState>STOPPED</CurrentTransportState>"
+                    + "<CurrentTransportStatus>OK</CurrentTransportStatus>"
+                    + "</u:GetTransportInfoResponse></s:Body></s:Envelope>").getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/xml; charset=\"utf-8\"");
+            exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
             exchange.close();
         });
@@ -169,6 +181,19 @@ class DlnaProtocolTest {
         assertTrue(setUriBody.contains("<CurrentURI>" + mediaUrl + "</CurrentURI>"));
         assertTrue(setUriBody.contains("&lt;DIDL-Lite"), "DIDL 元数据必须作为转义后的字符串放在元素里");
         assertTrue(setUriBody.contains("urn:schemas-upnp-org:service:AVTransport:1"));
+    }
+
+    @Test
+    void 查询传输状态应解析当前播放状态() throws Exception {
+        SoapClient client = new SoapClient(HttpClient.newHttpClient());
+        assertEquals("STOPPED", client.getTransportState(URI.create(baseUrl + "/state")));
+    }
+
+    @Test
+    void 设备未返回传输状态时应返回null() throws Exception {
+        SoapClient client = new SoapClient(HttpClient.newHttpClient());
+        assertNull(client.getTransportState(URI.create(baseUrl + "/control")),
+                "只有 PlayResponse 没有 CurrentTransportState，应返回 null");
     }
 
     @Test

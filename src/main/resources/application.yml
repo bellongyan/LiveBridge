@@ -73,6 +73,20 @@ livebridge:
     # 推送给电视的媒体地址前缀。留空则自动探测本机局域网 IPv4；
     # 机器有多块网卡、自动探测选错时，在这里写死，例如 http://192.168.1.8:8080
     public-base-url: ""
+    # 投屏中断自动恢复：电视掉线重连后，后端检测到没有数据消费会自动重新投屏
+    recovery:
+      enabled: true
+      # 设备连续多久没有消费数据（FLV 收帧 / HLS 拉切片）判定为中断
+      consume-timeout-ms: 15000
+      # 后台巡检间隔
+      check-interval-ms: 3000
+      # 重连退避：首次 5s，之后倍增，最长 60s
+      retry-backoff-ms: 5000
+      retry-max-backoff-ms: 60000
+      # 连续重连失败上限，0 表示不设上限
+      retry-max-attempts: 0
+      # FLV 订阅者多久没有真正写出数据就不再算「正在消费」
+      flv-active-window-ms: 8000
 
 logging:
   level:
