@@ -33,8 +33,12 @@ class LiveStreamAudioTagTest {
                 new LiveBridgeProperties.Http(""),
                 new LiveBridgeProperties.Flv(4 * 1024 * 1024, 8 * 1024 * 1024),
                 new LiveBridgeProperties.Hls(true, 4000, 6, 12),
-                new LiveBridgeProperties.Dlna(true, 3000, ""),
+                new LiveBridgeProperties.Dlna(true, 3000, "", recovery()),
                 new LiveBridgeProperties.Rooms(600_000, 30_000));
+    }
+
+    private static LiveBridgeProperties.Recovery recovery() {
+        return new LiveBridgeProperties.Recovery(false, 15_000, 3_000, 5_000, 60_000, 0, 8_000);
     }
 
     @Test
@@ -66,7 +70,7 @@ class LiveStreamAudioTagTest {
 
         List<DataBuffer> received = new CopyOnWriteArrayList<>();
         AtomicReference<Subscription> subscription = new AtomicReference<>();
-        stream.flvPublisher().subscribe(new org.reactivestreams.Subscriber<>() {
+        stream.flvPublisher("127.0.0.1").subscribe(new org.reactivestreams.Subscriber<>() {
             @Override
             public void onSubscribe(Subscription s) {
                 subscription.set(s);

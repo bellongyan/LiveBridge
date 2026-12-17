@@ -30,8 +30,12 @@ class LiveStreamSubscriberFailureTest {
                 new LiveBridgeProperties.Flv(4 * 1024 * 1024, 8 * 1024 * 1024),
                 // 关掉 HLS，避免与本用例关注点无关的切片逻辑
                 new LiveBridgeProperties.Hls(false, 4000, 6, 12),
-                new LiveBridgeProperties.Dlna(true, 3000, ""),
+                new LiveBridgeProperties.Dlna(true, 3000, "", recovery()),
                 new LiveBridgeProperties.Rooms(600_000, 30_000));
+    }
+
+    private static LiveBridgeProperties.Recovery recovery() {
+        return new LiveBridgeProperties.Recovery(false, 15_000, 3_000, 5_000, 60_000, 0, 8_000);
     }
 
     @Test
@@ -41,11 +45,11 @@ class LiveStreamSubscriberFailureTest {
 
         List<DataBuffer> healthyReceived = new CopyOnWriteArrayList<>();
         // 正常的观众
-        stream.flvPublisher().subscribe(collectingSubscriber(healthyReceived));
+        stream.flvPublisher("127.0.0.1").subscribe(collectingSubscriber(healthyReceived));
 
         // 第一个 DataBuffer 是接入时的初始数据包，之后每写一次就抛异常
         AtomicInteger badWrites = new AtomicInteger();
-        stream.flvPublisher().subscribe(new Subscriber<>() {
+        stream.flvPublisher("127.0.0.1").subscribe(new Subscriber<>() {
             @Override
             public void onSubscribe(Subscription s) {
                 s.request(Long.MAX_VALUE);
@@ -90,7 +94,7 @@ class LiveStreamSubscriberFailureTest {
         AtomicReference<Throwable> lastError = new AtomicReference<>();
         AtomicReference<Subscription> subscription = new AtomicReference<>();
 
-        stream.flvPublisher().subscribe(new Subscriber<>() {
+        stream.flvPublisher("127.0.0.1").subscribe(new Subscriber<>() {
             @Override
             public void onSubscribe(Subscription s) {
                 subscription.set(s); // 先不请求，避免初始数据立刻写出

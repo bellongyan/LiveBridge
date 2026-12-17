@@ -31,7 +31,11 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
     private final LiveStream stream;
     private final String streamKey;
     private final int maxPendingBytes;
+    private final String remoteAddress;
     private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
+
+    /** 最近一次真正把数据写给下游的时间；对端掉线时 WebFlux 不再请求，这个值会停住。 */
+    private volatile long lastDeliveredAt;
 
     private Subscriber<? super DataBuffer> downstream;
     private long requested;
@@ -44,10 +48,21 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
     private long droppedFrames;
     private long droppedBytes;
 
-    FlvSubscriber(LiveStream stream, String streamKey, int maxPendingBytes) {
+    FlvSubscriber(LiveStream stream, String streamKey, int maxPendingBytes, String remoteAddress) {
         this.stream = stream;
         this.streamKey = streamKey;
         this.maxPendingBytes = maxPendingBytes;
+        this.remoteAddress = remoteAddress;
+    }
+
+    String remoteAddress() {
+        return remoteAddress;
+    }
+
+    /** 该订阅者是否仍在正常收数据（而不是 TCP 已死、写不出去）。 */
+    boolean isDelivering(long now, long idleMs) {
+        long deliveredAt = lastDeliveredAt;
+        return deliveredAt > 0 && now - deliveredAt <= idleMs;
     }
 
     /** 用于拒绝重复订阅的空实现。 */
@@ -205,6 +220,7 @@ final class FlvSubscriber implements Publisher<DataBuffer>, Subscription {
                 }
                 try {
                     downstream.onNext(BUFFER_FACTORY.wrap(item));
+                    lastDeliveredAt = System.currentTimeMillis();
                 } catch (Throwable t) {
                     // 下游写失败（对端断网、连接已关闭等）：只废弃这一个订阅，
                     // 绝不能让异常顺着 push 冒泡回推流线程，否则一个观众写失败会把推流端踢下线，

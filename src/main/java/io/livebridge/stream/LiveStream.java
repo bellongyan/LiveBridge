@@ -366,8 +366,35 @@ public final class LiveStream {
      * 提供给 WebFlux 的推送式 Publisher：每次订阅创建一个独立的 {@link FlvSubscriber}。
      * 返回类型带着 FLV 文件头，浏览器端 flv.js 可以直接当作流式响应解析。
      */
-    public Publisher<DataBuffer> flvPublisher() {
-        return subscriber -> new FlvSubscriber(this, streamKey, properties.flv().maxPendingBytes()).subscribe(subscriber);
+    public Publisher<DataBuffer> flvPublisher(String remoteAddress) {
+        return subscriber -> new FlvSubscriber(this, streamKey, properties.flv().maxPendingBytes(), remoteAddress)
+                .subscribe(subscriber);
+    }
+
+    /**
+     * 指定 IP 的观众是否仍在消费数据。
+     *
+     * <p>只看「订阅者存在」不够：电视掉 WiFi 后 TCP 连接可能很久都收不到 RST，
+     * 订阅者还挂在列表里但已经写不出去了。这里要求订阅者近期真的收到过数据。
+     *
+     * @param address 远端 IP（设备描述里的地址）
+     * @param now     当前时间
+     * @param idleMs  多久没有写出数据就算不再消费
+     */
+    public boolean hasActiveSubscriberFrom(String address, long now, long idleMs) {
+        String target = ConsumptionTracker.canonicalHost(address);
+        if (target == null) {
+            return false;
+        }
+        for (FlvSubscriber subscriber : subscribers) {
+            if (!subscriber.isDelivering(now, idleMs)) {
+                continue;
+            }
+            if (target.equals(ConsumptionTracker.canonicalHost(subscriber.remoteAddress()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
