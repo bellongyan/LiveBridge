@@ -34,16 +34,34 @@ Chrome 与 Edge 同为 Chromium 内核，**同一份代码、同一个目录**�
 4. 固定到工具栏（拼图图标 → 图钉）
 
 > 首次使用会弹权限确认：`tabCapture`（采集标签页）、`offscreen`（后台采集页）、
-> `activeTab`（只在点击时访问当前标签页）。不涉及任何远程代码。
+> `activeTab`（只在点击时访问当前标签页）、`storage`（保存地址/画质）。
+> 另外为了扫描局域网，扩展声明了 **HTTP 主机权限**（`http://*/*`）：只用于
+> `/health` 探测、读取房间列表和连接 WebSocket，不会把数据发往第三方。
+> Chrome 142+ 的本地网络访问限制也依赖这个权限才能稳定工作。
 
 ## 使用
 
 1. 先让 LiveBridge 跑起来，并有一个直播间（`POST /api/rooms`）
-2. **切到要直播的那个标签页**
-3. 点扩展图标 → 选直播间 → 点「开始直播当前标签页」
-4. 打开 `http://localhost:8080/player.html?key={stream_key}` 或投屏页验证
+2. 切到要直播的那个标签页
+3. 点扩展图标：插件会自动扫描局域网里的 LiveBridge，在「服务地址」下拉框里选一个
+4. 选直播间 → 点「开始直播当前标签页」
+5. 打开 `http://localhost:8080/player.html?key={stream_key}` 或投屏页验证
 
 推流期间扩展图标上会显示红色 `LIVE` 徽标；停止后徽标消失。
+
+### 服务地址与端口
+
+- 端口默认 `8080`，可手动修改；选择地址后端口会自动同步成该地址的端口。
+- 扫描范围：本机 `localhost`、当前标签页所在网段、找到的服务端自报的局域网地址、
+  上次扫描过的网段和用过的地址。
+- 打开弹窗时自动扫；改端口只做**快速探测**（本机 / 当前页面 / 上次地址），不会每次都扫整个网段。
+  点「服务地址」右侧的 ↻ 才做完整扫描（没有线索时才会去扫 `192.168.1.0/24` 等常见网段）。
+- 浏览器扩展不能发 UDP/组播，所以这里是 HTTP 探测（`/health` 里的 `service=livebridge`），
+  不是 DLNA 那种广播发现。
+- 扫不到时可以直接选「手动输入地址…」填 `http://192.168.1.8:8080`；填过一次之后，
+  下次扫描会自动带上它的主机和网段。扫描结果会缓存 60 秒，避免每次打开弹窗都扫全网段。
+- 如果服务在别的网段、且当前标签页也不是那个网段的页面，第一次请手动填一次地址
+  （或先打开一次它的控制台页），之后扫描会自动带上那个网段。
 
 ### 多标签页同时直播
 
@@ -66,7 +84,8 @@ Chrome **只允许一个 offscreen document**，所以多路不是多开文档�
 extension/
 ├── manifest.json      # MV3 清单：权限、popup、service worker
 ├── background.js      # service worker：状态机 + 调度（不做采集）
-├── popup.html/css/js  # 配置面板：选房间、画质、开始/停止、实时码率
+├── discovery.js       # 局域网扫描：/health 探测 + 网段推导
+├── popup.html/css/js  # 配置面板：选服务/房间、画质、开始/停止、实时码率
 ├── offscreen.html     # 隐藏页面，承载 getUserMedia + WebCodecs + WebSocket
 ├── offscreen.js       # 采集 → 编码 → FLV 封装 → 发送（核心）
 └── README.md
@@ -247,7 +266,11 @@ ctx.createMediaStreamSource(stream).connect(ctx.destination);
   跑法：`node --test extension/test/background.test.mjs`。
 - ✅ 服务端同时接两路流实测：`win01` / `win02` 双在线，切片 4.0s 稳定，日志 0 告警。
 - ✅ JS 语法、manifest 合法性校验通过。
-- ⚠️ 未在真实浏览器里跑过完整点击流程（本机无头浏览器无法交互授权 tabCapture），
+- ✅ **服务发现**（`extension/test/discovery.test.mjs`，5 项）：端口规范化、私网地址判定、
+  网段推导、快速模式、常见网段兜底。
+- ✅ 用 Chrome for Testing 151 实际加载扩展验证：自动扫描出本机地址、房间列表加载、
+  改端口快速探测、手动地址切换，以及从扩展页连接局域网 `ws://` 推流地址。
+- ⚠️ 未在真实浏览器里跑过完整点击流程（无头浏览器无法交互授权 tabCapture），
   首次加载如有报错，按上面"调试"表看 offscreen 控制台。
 
 ---

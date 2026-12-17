@@ -81,7 +81,7 @@ OBS 同理：服务器 `rtmp://localhost:1935/live`，串流密钥填 `KEY`，�
 `extension/` 是一个免构建的 MV3 扩展，Chrome 与 Edge 通用：
 `chrome://extensions` → 开发者模式 → 加载已解压的扩展程序 → 选 `extension/`。
 
-点图标选房间即可直播当前标签页，支持多标签页同时直播。勾选采集声音后走 AAC-LC，
+点图标选房间即可直播当前标签页，服务地址会在局域网里自动扫描，也可以手动填。支持多标签页同时直播。勾选采集声音后走 AAC-LC，
 编码器不支持时降级为纯视频并说明原因。
 
 管线是 `tabCapture → canvas 定时重绘 → WebCodecs → FLV tag → WebSocket`。
@@ -93,6 +93,10 @@ OBS 同理：服务器 `rtmp://localhost:1935/live`，串流密钥填 `KEY`，�
 
 服务端做 SSDP 发现，只保留真正的 MediaRenderer，再用 UPnP `SetAVTransportURI` + `Play` 把播放地址推过去。
 默认推 HTTP-FLV，设备不认就切 HLS。推送地址必须是局域网 IP，多网卡选错时用 `livebridge.dlna.public-base-url` 写死。
+
+投屏后服务端会持续检查设备是否还在消费数据：FLV 看设备 IP 对应的连接有没有在收帧，HLS 看设备 IP 最近有没有拉切片。
+超出阈值没有消费且设备可达时，自动重新下发投屏指令，电视掉 WiFi 重连后不需要人工断开再连。
+电视端手动停止播放也会被当作中断自动恢复；要真正结束投屏请点页面上的「断开」。
 
 能否播放取决于设备：本服务只负责把地址推过去并让它开始播。
 
@@ -110,6 +114,9 @@ OBS 同理：服务器 `rtmp://localhost:1935/live`，串流密钥填 `KEY`，�
 | `livebridge.flv.max-pending-bytes` | `4 MB` | 单个观众积压上限，超出后丢帧保护 |
 | `livebridge.rooms.auto-remove-idle-ms` | `600000` | 自动建的房空闲多久后回收 |
 | `livebridge.dlna.public-base-url` | 空 | 推给电视的地址前缀 |
+| `livebridge.dlna.recovery.enabled` | `true` | 投屏中断后自动重新投送 |
+| `livebridge.dlna.recovery.consume-timeout-ms` | `15000` | 多久没有数据消费判定为中断 |
+| `livebridge.dlna.recovery.flv-active-window-ms` | `8000` | FLV 连接多久没写出数据不再算消费 |
 
 ```bash
 java -jar target/livebridge.jar --server.port=9000 --spring.profiles.active=dev
@@ -140,7 +147,8 @@ java -jar target/livebridge.jar --server.port=9000 --spring.profiles.active=dev
 - **单机**：实例之间不共享流，水平扩展需要自己做流路由。
 - **无鉴权**：没有 token 与签名校验，只适合本机和内网。
 - **观众数只统计 HTTP-FLV**：HLS 是短连接轮询，无法准确计数。
-- **DLNA 不订阅设备事件**：电视上手动停止后页面仍显示连线，需手动断开。
+- **DLNA 靠数据消费判断健康**：不订阅设备事件，全靠「设备 IP 是否还在拉流 + `GetTransportInfo` 探测」，
+  因此电视端手动暂停/停止也会触发自动恢复；要结束投屏请点「断开」。
 - **不用 preview API**：虚拟线程承担首包组装与阻塞 IO，ScopedValue 传 traceId，都是 Java 25 正式版特性，
   因此 `java -jar` 不需要任何额外参数。
 
@@ -148,7 +156,7 @@ java -jar target/livebridge.jar --server.port=9000 --spring.profiles.active=dev
 
 ```bash
 mvn test                                  # 41 项
-node --test extension/test/*.test.mjs     # 9 项
+node --test extension/test/*.test.mjs     # 14 项
 ```
 
 没有 ffmpeg 或电视也能跑端到端：`src/test/java/io/livebridge/tools/` 下有合成推流客户端、
