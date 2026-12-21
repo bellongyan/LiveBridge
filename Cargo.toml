@@ -1,0 +1,32 @@
+[package]
+name = "livebridge"
+version = "1.0.0"
+edition = "2021"
+description = "轻量级本地直播服务：RTMP 推流接入 + HTTP-FLV / HLS 分发"
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+futures-util = "0.3"
+if-addrs = "0.16"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset"] }
+roxmltree = "0.21"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+socket2 = "0.6"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
