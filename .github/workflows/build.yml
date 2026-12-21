@@ -82,6 +82,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
@@ -97,6 +100,7 @@ jobs:
           ls -lh dist
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "$GH_REPO" --clobber
+            gh release edit "$TAG" --repo "$GH_REPO" --title "LiveBridge $TAG" --notes-file .github/release-notes.md
           else
-            gh release create "$TAG" dist/* --repo "$GH_REPO" --title "LiveBridge $TAG" --generate-notes
+            gh release create "$TAG" dist/* --repo "$GH_REPO" --title "LiveBridge $TAG" --notes-file .github/release-notes.md
           fi
