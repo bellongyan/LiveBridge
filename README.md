@@ -1,17 +1,17 @@
 # LiveBridge
 
-[![Java 25](https://img.shields.io/badge/Java-25-orange?logo=openjdk&logoColor=white)](https://openjdk.org/projects/jdk/25/) [![Spring Boot 3.5.16](https://img.shields.io/badge/Spring%20Boot-3.5.16-6DB33F?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot) [![Netty 4.1](https://img.shields.io/badge/Netty-4.1-4A6FA5)](https://netty.io)
+[![Rust](https://img.shields.io/badge/Rust-2021-orange?logo=rust&logoColor=white)](https://www.rust-lang.org) [![Tokio](https://img.shields.io/badge/Tokio-1.x-blue)](https://tokio.rs) [![Axum](https://img.shields.io/badge/Axum-0.8-6DB33F)](https://github.com/tokio-rs/axum)
 
 单进程本地直播服务器。RTMP / WebSocket 推流进来，浏览器和局域网电视就能看。
 
-- 一个 jar，一条命令。服务端不需要数据库、Nginx、ffmpeg，也不转码。
+- 一个二进制，一条命令。服务端不需要数据库、Nginx、ffmpeg，也不转码。
 - HTTP-FLV 延迟 1~3 秒，HLS 兜底兼容 Safari 与老设备。
 - 房间、流、切片全在内存，重启即清空。
 - 自带管理控制台、播放页、投屏台，以及一个把浏览器标签页推成直播的扩展。
 
 ```mermaid
 flowchart LR
-    OBS["OBS / ffmpeg"] -->|"RTMP :1935"| IN["接入层<br/>Netty RTMP · WebSocket"]
+    OBS["OBS / ffmpeg"] -->|"RTMP :1935"| IN["接入层<br/>Tokio RTMP · Axum WebSocket"]
     EXT["浏览器扩展"] -->|"WS :8080"| IN
     IN --> CORE["LiveStream<br/>GOP 缓存 · 广播"]
     CORE --> FLV["HTTP-FLV"] --> B["浏览器 flv.js"]
@@ -22,15 +22,15 @@ flowchart LR
     TV -.-> HLS
 ```
 
-Java 25 · Spring Boot WebFlux · Netty。FLV、MPEG-TS、AMF0、SSDP、SOAP 都是手写实现。
+Rust · Tokio · Axum。FLV、MPEG-TS、AMF0、SSDP、SOAP 都是手写实现。
 
 ## 快速开始
 
-需要 JDK 25 和 Maven 3.9+。
+需要 Rust 工具链（stable，1.80+；开发环境为 1.100）。
 
 ```bash
-mvn clean package
-java -jar target/livebridge.jar
+cargo build --release
+./target/release/livebridge
 ```
 
 建一个房间，拿到推流密钥：
@@ -102,7 +102,7 @@ OBS 同理：服务器 `rtmp://localhost:1935/live`，串流密钥填 `KEY`，�
 
 ## 配置
 
-默认值见 `src/main/resources/application.yml`，配置项绑定在 `config/LiveBridgeProperties.java`。常改的几项：
+默认值见根目录 `application.yml`（可选文件，删掉也能按内置默认值启动），配置项定义在 `src/config.rs`。常改的几项：
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
@@ -118,11 +118,14 @@ OBS 同理：服务器 `rtmp://localhost:1935/live`，串流密钥填 `KEY`，�
 | `livebridge.dlna.recovery.consume-timeout-ms` | `15000` | 多久没有数据消费判定为中断 |
 | `livebridge.dlna.recovery.flv-active-window-ms` | `8000` | FLV 连接多久没写出数据不再算消费 |
 
+任意配置项都可用命令行 `--key=value` 覆盖：
+
 ```bash
-java -jar target/livebridge.jar --server.port=9000 --spring.profiles.active=dev
+./target/release/livebridge --server.port=9000 --livebridge.rtmp.port=1936 --dev
 ```
 
-`dev` profile 把默认的单行 JSON 日志换成人类可读格式。
+默认输出单行 JSON 日志；`--dev`（或兼容旧参数 `--spring.profiles.active=dev`）切换为人类可读格式。
+日志级别可用 `RUST_LOG` 控制，例如 `RUST_LOG=livebridge=debug`。
 
 ## API
 
@@ -149,18 +152,18 @@ java -jar target/livebridge.jar --server.port=9000 --spring.profiles.active=dev
 - **观众数只统计 HTTP-FLV**：HLS 是短连接轮询，无法准确计数。
 - **DLNA 靠数据消费判断健康**：不订阅设备事件，全靠「设备 IP 是否还在拉流 + `GetTransportInfo` 探测」，
   因此电视端手动暂停/停止也会触发自动恢复；要结束投屏请点「断开」。
-- **不用 preview API**：虚拟线程承担首包组装与阻塞 IO，ScopedValue 传 traceId，都是 Java 25 正式版特性，
-  因此 `java -jar` 不需要任何额外参数。
+- **单二进制**：静态页面通过 `rust-embed` 打进可执行文件，`cargo build --release` 直接产出
+  `target/release/livebridge`，运行时没有外部依赖。
 
 ## 测试
 
 ```bash
-mvn test                                  # 41 项
-node --test extension/test/*.test.mjs     # 14 项
+cargo test                                # 49 项
+node --test extension/test/*.test.mjs     # 19 项
 ```
 
-没有 ffmpeg 或电视也能跑端到端：`src/test/java/io/livebridge/tools/` 下有合成推流客户端、
-MP4 解封装推流（RTMP / WebSocket 双通道）和模拟 DLNA 渲染器。
+没有 ffmpeg 或电视也能跑协议层测试：`tests/` 下有 AMF0、HLS/TS 结构、房间并发与回收、FLV 订阅隔离、
+以及用本地假设备跑的 DLNA SOAP 协议测试。
 
 ## 排查
 

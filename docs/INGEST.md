@@ -36,7 +36,7 @@
 
 - `type`：`9` 视频、`8` 音频、`18` 脚本（onMetaData）。其它值被忽略。
 - `timestampMs`：毫秒，**不是微秒**。WebCodecs 产出的是微秒，必须 `/1000`；写成原值播放速度会快 1000 倍。
-- `payload` 上限 16MB（`WebSocketIngestHandler.MAX_BODY_BYTES`）。
+- `payload` 上限 16MB（`src/api/ws.rs` 的 `MAX_BODY_BYTES`）。
 - 文本消息用作控制：内容含 `"ping"` 时服务端回 `{"type":"pong"}`。无帧可发时建议每 10 秒发一次，避免触发空闲超时。
 
 ---
@@ -45,7 +45,7 @@
 
 - 推流端应把**首帧时间戳作为基准减掉**，让流从 0 开始。浏览器 `tabCapture` 的时间戳可能是
   浏览器启动以来的绝对值（实测见过 9.9 天），不减基准会让 HLS 的 90kHz PTS 溢出 33 位。
-- 服务端还有一层兜底：若第一帧时间戳 > 1 小时，`LiveStream.normalizeTimestamp` 会自动归零。
+- 服务端还有一层兜底：若第一帧时间戳 > 1 小时，`src/stream/live.rs` 的 `normalize_timestamp` 会自动归零。
 - 音视频必须用**同一个基准**，否则两路时间轴错开，播放端表现为音画不同步。
 
 ---
@@ -125,7 +125,7 @@ AF 01 | 裸 AAC 帧
 
 要点：
 
-1. **序列头必须先于任何裸帧**。`LiveStream.onAudio` 只对 `packetType=0` 的帧解析 ASC 并设置到
+1. **序列头必须先于任何裸帧**。`src/stream/live.rs` 的 `on_audio` 只对 `packetType=0` 的帧解析 ASC 并设置到
    `HlsStream`；没收到序列头的音频帧只会被透传给 HTTP-FLV，HLS 里不会有音频轨。
 2. `AudioSpecificConfig` 取 `AudioEncoder` 输出的 `metadata.decoderConfig.description` 原始字节，
    **不要自己拼**。
